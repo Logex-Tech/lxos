@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb for lxos: xmake with the yaml addon, the WCH (MounRiver)
+# RISC-V GCC 15, the standard RISC-V and Arm GCC, QEMU, and gdb.
+set -euo pipefail
+
+XMAKE_VERSION=v3.1.2
+YAML_ADDON_VERSION=1.0.0
+MRS_DIR=/opt/wch/riscv-gcc15
+MRS_API=https://api.mounriver.com/mountriver/api/version
+
+step() {
+	echo "==> $1"
+	STEP_START=$SECONDS
+}
+done_step() { echo "    done in $((SECONDS - STEP_START))s"; }
+
+step "apt packages"
+packages=(
+	curl ca-certificates jq xz-utils
+	gcc-arm-none-eabi libnewlib-arm-none-eabi
+	gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf
+	qemu-system-arm qemu-system-riscv
+	gdb-multiarch
+)
+missing=()
+for p in "${packages[@]}"; do
+	dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || missing+=("$p")
+done
+if ((${#missing[@]})); then
+	sudo apt-get update -qq
+	sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
+fi
+done_step
+
+step "xmake $XMAKE_VERSION"
+if ! /usr/local/bin/xmake --version 2>/dev/null | grep -q "xmake ${XMAKE_VERSION}+"; then
+	tmp=$(mktemp)
+	curl -fsSL -o "$tmp" \
+		"https://github.com/xmake-io/xmake/releases/download/${XMAKE_VERSION}/xmake-bundle-${XMAKE_VERSION}.linux.x86_64"
+	sudo install -m 0755 "$tmp" /usr/local/bin/xmake
+	rm -f "$tmp"
+fi
+/usr/local/bin/xmake --version | head -1
+done_step
+
+step "xmake yaml addon $YAML_ADDON_VERSION"
+if [ ! -d "$HOME/.xmake/addons/yaml/v${YAML_ADDON_VERSION}" ]; then
+	/usr/local/bin/xmake addon --install -y "yaml ${YAML_ADDON_VERSION}"
+fi
+done_step
+
+step "MounRiver RISC-V GCC 15"
+if [ ! -x "$MRS_DIR/bin/riscv32-wch-elf-gcc" ]; then
+	# The download URL is signed and expires, so ask the API for a fresh one each time.
+	info=$(curl -fsS "$MRS_API/fetchRecentOpenOcd?osType=LINUX&lang=zh")
+	res_id=$(jq -r '.result[0].softResId' <<<"$info")
+	echo "    $(jq -r '.result[0].fileName' <<<"$info")"
+	url=$(curl -fsS "$MRS_API/getDownloadUrl?resourceId=$res_id" | jq -r '.data // .result')
+	case "$url" in http*) ;; *) echo "MounRiver API returned no download URL" >&2; exit 1 ;; esac
+	tmp=$(mktemp -d)
+	curl -fsSL "$url" | tar -xJ -C "$tmp" "Toolchain/RISC-V Embedded GCC15"
+	sudo rm -rf "$MRS_DIR"
+	sudo mkdir -p "$(dirname "$MRS_DIR")"
+	sudo mv "$tmp/Toolchain/RISC-V Embedded GCC15" "$MRS_DIR"
+	rm -rf "$tmp"
+fi
+for tool in "$MRS_DIR"/bin/riscv32-wch-elf-*; do
+	sudo ln -sfn "$tool" "/usr/local/bin/$(basename "$tool")"
+done
+riscv32-wch-elf-gcc --version | head -1
+done_step
