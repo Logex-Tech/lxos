@@ -18,6 +18,12 @@ target("lxos_api")
 		add_includedirs("arch/host", {public = true})
 	end
 
+-- The portable kernel. The app links it with a port and its lxos_gen.c.
+target("lxos_kernel")
+	set_kind("static")
+	add_deps("lxos_api")
+	add_files("kernel/src/*.c")
+
 -- Host unit tests: xmake test
 for _, file in ipairs(os.files("tests/kernel/test_*.c")) do
 	target(path.basename(file))
@@ -29,4 +35,5 @@ for _, file in ipairs(os.files("tests/kernel/test_*.c")) do
 		end
 		add_files(file)
 		add_tests("default")
+		add_deps("lxos_kernel")
 end
