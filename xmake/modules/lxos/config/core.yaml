@@ -1,0 +1,11 @@
+# Keys that belong to no single component. Each components/<name>/schema.yaml
+# adds the names it allows in the components list. The keys that link layers
+# (soc: in the board layer, arch: in the soc layer) are read when the layer
+# files are found and are not part of the merged configuration.
+doc: The list of enabled components.
+keys:
+  components:
+    type: list
+    doc: Enabled components. Each one sets LXOS_COMPONENT_<NAME> to 1; the others are 0.
+    items:
+      type: string

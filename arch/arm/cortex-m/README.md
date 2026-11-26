@@ -21,6 +21,8 @@
 
 ## 配置宏
 
+这些宏由生成器从 `arch:` 映射写入 `lxos_config.h`，键名见 `arch/schema.yaml`：`arch.systick_clock_hz`、`arch.nvic_prio_bits`、`arch.irq_lock_prio`。
+
 | 宏 | 默认值 | 含义 |
 | --- | --- | --- |
 | `LXOS_ARCH_SYSTICK_CLOCK_HZ` | 无，必须给出 | SysTick 输入时钟，来自 board 层的时钟树。 |

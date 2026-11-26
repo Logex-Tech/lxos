@@ -1,5 +1,4 @@
-# arch layer: Cortex-M0+. Draft until the config schema exists; the keys
-# follow docs/PRD.md section "Seven layers build one configuration" and may be renamed by the generator plan.
+# arch layer: Cortex-M0+. Keys: arch/schema.yaml.
 arch:
   name: cortex-m0plus
   isa: armv6-m

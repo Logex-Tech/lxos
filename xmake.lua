@@ -2,6 +2,25 @@ set_project("lxos")
 set_xmakever("3.1.2")
 add_addons("yaml 1.0.0")
 
+add_moduledirs("xmake/modules")
+add_plugindirs("xmake/plugins")
+includes("xmake/rules/lxos")
+
+option("board")
+	set_showmenu(true)
+	set_description("Board to build for, such as ch32v307-evt (boards/<board>/board.yaml).")
+option_end()
+
+option("lxos-overlay")
+	set_showmenu(true)
+	set_description("Comma-separated YAML overlay files, applied in order after the app layer.")
+option_end()
+
+option("lxos-set")
+	set_showmenu(true)
+	set_description("Comma-separated key.path=value settings applied last, such as kernel.tick_hz=1000.")
+option_end()
+
 set_languages("c11")
 set_warnings("allextra", "error")
 
@@ -9,11 +28,14 @@ if is_plat("linux") then
 	includes("arch/host")
 end
 
--- Kernel API headers. Until the generator exists they build against the
--- hand-written lxos_config.h in kernel/stub/; on the host the port is arch/host.
+-- Kernel API headers and the generated lxos_config.h and lxos_gen.c. On the
+-- host the app layer is the unit tests' tests/kernel/lxos.yaml and the port
+-- is arch/host.
 target("lxos_api")
 	set_kind("phony")
-	add_includedirs("kernel/include", "kernel/stub", {public = true})
+	add_rules("lxos.config")
+	set_values("lxos.app", "tests/kernel/lxos.yaml")
+	add_includedirs("kernel/include", {public = true})
 	if is_plat("linux") then
 		add_includedirs("arch/host", {public = true})
 	end
@@ -39,3 +61,13 @@ for _, file in ipairs(os.files("tests/kernel/test_*.c")) do
 end
 
 includes("arch/arm/cortex-m/xmake.lua")
+
+-- Configuration system tests: merging, validation messages and generated files.
+target("test_config")
+	set_kind("phony")
+	set_group("tests")
+	add_tests("default")
+	on_test(function (target, opt)
+		import("test", {rootdir = path.join(os.projectdir(), "tests", "config")})
+		return test.main()
+	end)

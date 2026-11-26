@@ -1,0 +1,3 @@
+# App layer of the QEMU mps2 port tests: the SysTick input clock.
+arch:
+  systick_clock_hz: 25000000

@@ -1,0 +1,77 @@
+# Schema of the kernel options, the kernel objects in the components list, and
+# the static thread table. The contract with the kernel is in
+# docs/kernel-conventions.md; docs/config.md describes the schema format.
+doc: The lxos kernel.
+
+components:
+  sem:
+    doc: Counting semaphores (lxos/sem.h).
+  mutex:
+    doc: Mutexes with one level of priority inheritance (lxos/mutex.h).
+  queue:
+    doc: Fixed-size message queues (lxos/queue.h).
+  event:
+    doc: 32-bit event flags (lxos/event.h).
+  timer:
+    doc: Software timers; callbacks run in the tick interrupt (lxos/timer.h).
+
+keys:
+  kernel:
+    type: map
+    doc: Kernel options. Each one is a LXOS_KERNEL_<KEY> macro in lxos_config.h.
+    keys:
+      tick_hz:
+        type: int
+        min: 1
+        max: 100000
+        default: 1000
+        doc: Tick frequency in Hz. Timeouts and delays count ticks.
+      max_priorities:
+        type: int
+        min: 1
+        max: 32
+        default: 32
+        doc: >-
+          Number of priorities; 0 is the highest and the idle thread uses the
+          lowest. The MVP ready bitmap is one 32-bit word, so at most 32.
+      timeslice_ms:
+        type: int
+        min: 0
+        max: 60000
+        default: 10
+        doc: Round-robin time slice between threads of equal priority; 0 turns round robin off.
+      idle_stack_size:
+        type: int
+        min: 64
+        max: 65536
+        default: 512
+        doc: Stack size of the idle thread in bytes.
+
+  threads:
+    type: list
+    doc: >-
+      Threads created at start-up, in list order. Layers merge items by name;
+      lxos_gen.c holds their TCBs, stacks and the lx_static_threads table.
+    items:
+      type: map
+      keys:
+        name:
+          type: ident
+          required: true
+          doc: Thread name; also names the TCB and stack symbols.
+        entry:
+          type: ident
+          required: true
+          doc: "Entry function: void entry(void *arg). The thread gets arg 0."
+        priority:
+          type: int
+          required: true
+          min: 0
+          less_than: kernel.max_priorities
+          doc: Priority, 0 highest.
+        stack_size:
+          type: int
+          required: true
+          min: 64
+          max: 1048576
+          doc: Stack size in bytes.

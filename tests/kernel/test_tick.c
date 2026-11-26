@@ -1,4 +1,4 @@
-/* Tick comparisons across wrap, and tick/ms conversions at the stub's 1000 Hz. */
+/* Tick comparisons across wrap, and tick/ms conversions at the 1000 Hz of tests/kernel/lxos.yaml. */
 #include <stdio.h>
 
 #include "lxos/tick.h"
@@ -15,7 +15,7 @@ static int failures;
 
 int main(void)
 {
-	_Static_assert(LXOS_KERNEL_TICK_HZ == 1000, "this test assumes the stub's 1000 Hz");
+	_Static_assert(LXOS_KERNEL_TICK_HZ == 1000, "this test assumes tests/kernel/lxos.yaml sets 1000 Hz");
 
 	CHECK(lx_tick_before(1, 2));
 	CHECK(!lx_tick_before(2, 2));

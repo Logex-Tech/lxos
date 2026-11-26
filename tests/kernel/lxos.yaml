@@ -1,0 +1,14 @@
+# App layer of the host unit tests. test_gen.c checks the thread table that
+# the generator writes for these threads.
+kernel:
+  tick_hz: 1000
+components: [sem, mutex, queue, event, timer]
+threads:
+  - name: worker
+    entry: test_worker_entry
+    priority: 4
+    stack_size: 1024
+  - name: logger
+    entry: test_logger_entry
+    priority: 31
+    stack_size: 256

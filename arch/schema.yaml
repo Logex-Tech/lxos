@@ -1,0 +1,53 @@
+# Schema of the arch: mapping that an arch layer (arch/<isa>/<core>/*.yaml)
+# owns and later layers refine. Scalars become LXOS_ARCH_<KEY> macros. The
+# keys are checked only when some layer sets an arch: mapping, so host builds
+# without an arch layer need none of them.
+doc: The CPU core and the options of its port.
+keys:
+  arch:
+    type: map
+    keys:
+      name:
+        type: string
+        doc: Core name, such as cortex-m4f.
+      isa:
+        type: string
+        doc: Architecture, such as armv7e-m.
+      cflags:
+        type: list
+        items: {type: string}
+        doc: Compiler flags that select the core and its ABI.
+      port:
+        type: string
+        doc: Directory of the port C code, such as arch/arm/cortex-m.
+      interrupt_model:
+        type: string
+        doc: Interrupt controller, such as nvic.
+      context_switch:
+        type: string
+        doc: How the port switches threads, such as pendsv.
+      handlers:
+        type: map
+        doc: Symbols of the port's exception handlers, referenced by the vector table.
+        keys:
+          reset: {type: ident}
+          switch: {type: ident}
+          tick: {type: ident}
+      systick_clock_hz:
+        type: int
+        required: true
+        min: 1
+        doc: Input clock of the tick timer in Hz, normally set by the board layer's clock tree.
+      nvic_prio_bits:
+        type: int
+        min: 1
+        max: 8
+        default: 4
+        doc: Priority bits the NVIC implements (__NVIC_PRIO_BITS in CMSIS); STM32 has 4.
+      irq_lock_prio:
+        type: int
+        min: 1
+        default: 4
+        doc: >-
+          lx_port_irq_lock() masks interrupts of this NVIC priority and lower
+          urgency (ARMv7-M only); must be below 2^nvic_prio_bits.

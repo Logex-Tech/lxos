@@ -1,0 +1,3 @@
+# App layer of the QEMU microbit port test: the SysTick input clock.
+arch:
+  systick_clock_hz: 16000000

@@ -13,14 +13,16 @@ option("cortex_m_qemu")
 	end)
 option_end()
 
+-- Each test builds against lxos_config.h generated from its arch layer and
+-- the app layer of its QEMU machine (test/<machine>.yaml, the SysTick clock).
 local cores = {
-	{name = "m0", machine = "microbit", ld = "microbit.ld", clock = 16000000,
+	{name = "m0", machine = "microbit", ld = "microbit", arch = "cortex-m0plus",
 	 flags = {"-mcpu=cortex-m0"}},
-	{name = "m3", machine = "mps2-an385", ld = "mps2.ld", clock = 25000000,
+	{name = "m3", machine = "mps2-an385", ld = "mps2", arch = "cortex-m3",
 	 flags = {"-mcpu=cortex-m3"}},
-	{name = "m4f", machine = "mps2-an386", ld = "mps2.ld", clock = 25000000,
+	{name = "m4f", machine = "mps2-an386", ld = "mps2", arch = "cortex-m4f",
 	 flags = {"-mcpu=cortex-m4", "-mfloat-abi=hard", "-mfpu=fpv4-sp-d16"}},
-	{name = "m7", machine = "mps2-an500", ld = "mps2.ld", clock = 25000000,
+	{name = "m7", machine = "mps2-an500", ld = "mps2", arch = "cortex-m7",
 	 flags = {"-mcpu=cortex-m7", "-mfloat-abi=hard", "-mfpu=fpv5-d16"}},
 }
 
@@ -37,13 +39,15 @@ for _, core in ipairs(cores) do
 		set_extension(".elf")
 		set_optimize("faster")
 		set_symbols("debug")
-		add_includedirs("$(projectdir)/kernel/include", "$(projectdir)/kernel/stub", os.scriptdir())
-		add_defines("LXOS_ARCH_SYSTICK_CLOCK_HZ=" .. core.clock)
+		add_rules("lxos.config")
+		set_values("lxos.arch", "arm/cortex-m/" .. core.arch)
+		set_values("lxos.app", path.join(os.scriptdir(), "test", core.ld .. ".yaml"))
+		add_includedirs("$(projectdir)/kernel/include", os.scriptdir())
 		add_files("lx_port.c", "lx_startup.c", "test/port_test.c", "test/regcheck.S")
 		add_cflags("-mthumb", "-ffreestanding", core.flags, {force = true})
 		add_asflags("-mthumb", core.flags, {force = true})
 		add_ldflags("-mthumb", core.flags, "-nostartfiles", "-Wl,--gc-sections",
-			"-L" .. os.scriptdir(), "-T" .. path.join(os.scriptdir(), "test", core.ld), {force = true})
+			"-L" .. os.scriptdir(), "-T" .. path.join(os.scriptdir(), "test", core.ld .. ".ld"), {force = true})
 		add_tests("qemu")
 		on_test(function (target, opt)
 			local ok = os.execv("qemu-system-arm", {"-M", core.machine, "-nographic", "-monitor", "none",

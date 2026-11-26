@@ -9,7 +9,8 @@
 | `kernel/include/lxos/` | 公共 API 头文件。应用只包含 `lxos/lxos.h`。 |
 | `kernel/include/lxos/port.h` | 内核与架构移植之间的接口。 |
 | `kernel/src/` | 可移植的内核实现，每种对象一个文件。 |
-| `kernel/stub/` | 手写的 `lxos_config.h` 和 `lxos_gen.c`，在生成器完成前代替生成的文件。生成器完成后删除。 |
+| `components/<name>/schema.yaml` | 组件的配置 schema。内核的是 `components/kernel/schema.yaml`。 |
+| `xmake/` | 配置系统：YAML 加载、合并、校验和生成器（`xmake/modules/lxos/config/`）、`lxos.config` 规则和 `xmake lxos` 插件。见 `docs/config.md`。 |
 | `arch/<isa>/<core>/` | 一种内核的移植：`arch` 层 YAML、移植 C 代码和汇编、`lx_port_arch.h` 放在同一目录。例如 `arch/riscv/qingke-v4/`。 |
 | `arch/host/` | 在 Linux 上运行内核单元测试的移植，只用于开发。 |
 | `soc/`、`boards/` | 同样把 YAML 和对应的 C 代码放在同一目录。 |
@@ -59,7 +60,7 @@ const struct lx_thread_desc lx_static_threads[];
 const unsigned lx_static_thread_count;
 ```
 
-`struct lx_thread_desc` 的定义见 `lxos/thread.h`。栈数组按 `LX_PORT_STACK_ALIGN` 对齐。`kernel/stub/lxos_gen.c` 是一个示例。`lx_kernel_start()` 按表的顺序创建线程。
+`struct lx_thread_desc` 的定义见 `lxos/thread.h`。栈数组按 `LX_PORT_STACK_ALIGN` 对齐。为 `tests/kernel/lxos.yaml` 生成的文件是一个示例。`lx_kernel_start()` 按表的顺序创建线程。
 
 ### 中断表
 
