@@ -1,6 +1,6 @@
--- QEMU tests of the Cortex-M port, run by xmake test. They build the port
--- with its own stand-in scheduler (test/port_test.c), so they do not need
--- kernel/src. They need arm-none-eabi-gcc and qemu-system-arm; xmake f turns
+-- QEMU tests of the Cortex-M port with the real kernel, run by xmake test.
+-- Each builds kernel/src with the port for one core (see test/port_test.c).
+-- They need arm-none-eabi-gcc and qemu-system-arm; xmake f turns
 -- them off when either is missing, so xmake test still passes without them.
 option("cortex_m_qemu")
 	-- No default: xmake then always runs on_check, which starts disabled.
@@ -13,8 +13,9 @@ option("cortex_m_qemu")
 	end)
 option_end()
 
--- Each test builds against lxos_config.h generated from its arch layer and
--- the app layer of its QEMU machine (test/<machine>.yaml, the SysTick clock).
+-- Each test builds against lxos_config.h and lxos_gen.c generated from its
+-- arch layer and the app layer of its QEMU machine (test/<machine>.yaml: the
+-- SysTick clock, kernel options and the test threads).
 local cores = {
 	{name = "m0", machine = "microbit", ld = "microbit", arch = "cortex-m0plus",
 	 flags = {"-mcpu=cortex-m0"}},
@@ -43,7 +44,8 @@ for _, core in ipairs(cores) do
 		set_values("lxos.arch", "arm/cortex-m/" .. core.arch)
 		set_values("lxos.app", path.join(os.scriptdir(), "test", core.ld .. ".yaml"))
 		add_includedirs("$(projectdir)/kernel/include", os.scriptdir())
-		add_files("lx_port.c", "lx_startup.c", "test/port_test.c", "test/regcheck.S")
+		add_files("lx_port.c", "lx_startup.c", "test/port_test.c", "test/regcheck.S",
+			"$(projectdir)/kernel/src/*.c")
 		add_cflags("-mthumb", "-ffreestanding", core.flags, {force = true})
 		add_asflags("-mthumb", core.flags, {force = true})
 		add_ldflags("-mthumb", core.flags, "-nostartfiles", "-Wl,--gc-sections",

@@ -32,11 +32,10 @@
 
 ## 测试
 
-`xmake test` 在 QEMU 上运行 `test_port_cortex_{m0,m3,m4f,m7}`（`microbit`、`mps2-an385`、`mps2-an386`、`mps2-an500`），需要 `arm-none-eabi-gcc` 和 `qemu-system-arm`。`xmake f` 检查这两个程序（`cortex_m_qemu` 选项），缺少任何一个时不创建这 4 个目标，`xmake test` 只运行 host 测试。测试不依赖 `kernel/src`：`test/port_test.c` 用一个最小的轮转调度器代替内核，检查
+`xmake test` 在 QEMU 上运行 `test_port_cortex_{m0,m3,m4f,m7}`（`microbit`、`mps2-an385`、`mps2-an386`、`mps2-an500`），需要 `arm-none-eabi-gcc` 和 `qemu-system-arm`。`xmake f` 检查这两个程序（`cortex_m_qemu` 选项），缺少任何一个时不创建这 4 个目标，`xmake test` 只运行 host 测试。每个测试把移植和 `kernel/src` 一起编译，配置来自 `cortex-*.yaml` 和 `test/<machine>.yaml` 生成的 `lxos_config.h` 与 `lxos_gen.c`（线程表）。`test/port_test.c` 检查
 
-- 四个线程被 SysTick 抢占时 `r0-r12`、`lr`、`s0-s31` 保持不变（`test/regcheck.S`），FPU 线程和非 FPU 线程混合运行；
-- 临界区嵌套、屏蔽 SysTick 和 PendSV，以及阈值以上的中断仍然运行；
-- 启动前持锁时触发的切换会等到启动后执行；
-- 线程入口返回后进入 `thread_exit`，参数通过 `r0` 传入，栈顶不对齐时按 8 字节对齐。
+- 临界区嵌套、屏蔽 SysTick 和 PendSV，以及阈值以上的中断仍然运行（`ctl` 线程，优先级 2）；
+- 四个同优先级的 worker 按 10 tick 时间片轮转，同时 `ctl` 每 3 tick 被软件定时器回调中的 `lx_isr_sem_give` 唤醒、抢占它们；被抢占时 `r0-r12`、`lr`、`s0-s31` 保持不变（`test/regcheck.S`），FPU 线程和非 FPU 线程混合运行；
+- 定时器唤醒次数与经过的 tick 一致，worker 入口返回后线程正常退出。
 
-结果通过 semihosting 输出，退出码 0 表示通过。
+结果通过 semihosting 输出，退出码 0 表示通过。向量表暂时写在 `test/port_test.c` 中，生成器输出向量表后改用生成的版本。

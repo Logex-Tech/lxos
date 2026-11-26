@@ -1,3 +1,14 @@
-# App layer of the QEMU mps2 port tests: the SysTick input clock.
+# App layer of the Cortex-M tests on the QEMU mps2 machines. port_test.c
+# includes the generated lxos_gen.c and defines the entry functions.
 arch:
   systick_clock_hz: 25000000
+kernel:
+  tick_hz: 1000
+  timeslice_ms: 10
+components: [sem, timer]
+threads:
+  - {name: ctl, entry: ctl_entry, priority: 2, stack_size: 1024}
+  - {name: w0, entry: worker_entry, priority: 3, stack_size: 768}
+  - {name: w1, entry: worker_entry, priority: 3, stack_size: 768}
+  - {name: w2, entry: worker_entry, priority: 3, stack_size: 768}
+  - {name: w3, entry: worker_entry, priority: 3, stack_size: 768}

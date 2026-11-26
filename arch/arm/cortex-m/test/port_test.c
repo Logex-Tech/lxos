@@ -1,12 +1,16 @@
-/* QEMU test of the Cortex-M port on its own, without kernel/src.
+/* QEMU test of the Cortex-M port running the real kernel.
  *
- * A minimal round-robin scheduler stands in for the kernel. Four threads
- * check that every register survives preemption by SysTick (and, on FPU
- * builds, that s0-s31 survive lazy stacking), one of them first checks the
- * critical section, the deferred switch, and in_isr. Results go out through
- * semihosting; the exit code is 0 only when every check passed. */
+ * The threads come from the app layer (test/<machine>.yaml) through the
+ * generated lxos_gen.c. ctl (priority 2) first checks the critical section,
+ * the deferred switch, and in_isr; then it starts a periodic software timer
+ * whose callback gives a semaphore, and wakes on it every TIMER_PERIOD ticks
+ * while four round-robin workers (priority 3) check that every register
+ * survives preemption (test/regcheck.S; s0-s31 too on FPU builds). Results go
+ * out through semihosting; the exit code is 0 only when every check passed. */
+#include "lxos/lxos.h"
 #include "lxos/port.h"
-#include "lxos/tick.h"
+
+#include "lxos_gen.c"
 
 #define REG32(addr) (*(volatile uint32_t *)(addr))
 #define SCB_ICSR    REG32(0xE000ED04u)
@@ -19,33 +23,30 @@
 #define ICSR_PENDSTSET (1u << 26)
 #define SYST_COUNTFLAG (1u << 16)
 
-#define NTHREADS  4
-#define RUN_TICKS 300 /* Ticks the workers spin under preemption. */
+#define NWORKERS     4
+#define RUN_TICKS    300 /* Ticks the workers spin under preemption. */
+#define TIMER_PERIOD 3
 
 uint32_t spin_check_int(uint32_t seed, uint32_t loops);
 uint32_t spin_check_fp(uint32_t seed, uint32_t loops);
 
-struct lx_thread *volatile lx_cur_thread;
-struct lx_thread *volatile lx_next_thread;
-
 struct worker {
 	uint32_t seed;
 	bool fp;
-	volatile uint32_t calls;
-	volatile uint32_t preempted;
+	lx_tick_t first;    /* Tick of the first check. */
+	uint32_t calls;     /* Checks done. */
+	uint32_t preempted; /* Gaps of more than one tick between checks. */
 };
 
-static struct lx_thread threads[NTHREADS];
-static uint64_t stacks[NTHREADS][128];
-static struct worker workers[NTHREADS] = {
+static struct worker workers[NWORKERS] = {
 	{.seed = 0x10000000u, .fp = true},
 	{.seed = 0x20000000u, .fp = false},
 	{.seed = 0x30000000u, .fp = true},
 	{.seed = 0x40000000u, .fp = false},
 };
-static volatile bool runnable[NTHREADS];
-static volatile bool preempt;
-static volatile uint32_t ticks, switches, exited, end_tick;
+static struct lx_sem timer_sem, done_sem;
+static struct lx_timer timer;
+static volatile lx_tick_t end_tick;
 static volatile uint32_t irq_hi, irq_lo;
 
 /* Semihosting. */
@@ -99,82 +100,7 @@ static void check_at(bool ok, int line, uint32_t value)
 
 #define CHECK(cond, value) check_at((cond), __LINE__, (uint32_t)(value))
 
-/* The stand-in scheduler. */
-
-static int index_of(struct lx_thread *t)
-{
-	return (int)(t - threads);
-}
-
-/* Sets lx_next_thread to the next runnable thread after the current one. */
-static void pick_next(void)
-{
-	int cur = index_of(lx_cur_thread);
-
-	for (int k = 1; k <= NTHREADS; k++) {
-		int j = (cur + k) % NTHREADS;
-		if (runnable[j]) {
-			lx_next_thread = &threads[j];
-			return;
-		}
-	}
-}
-
-void lx_kernel_tick(void)
-{
-	CHECK(lx_port_in_isr(), 0);
-	ticks++;
-	if (!preempt)
-		return;
-	pick_next();
-	if (lx_next_thread != lx_cur_thread) {
-		workers[index_of(lx_cur_thread)].preempted++;
-		switches++;
-		lx_port_pend_switch();
-	}
-}
-
-static void yield(void)
-{
-	lx_irq_state_t s = lx_port_irq_lock();
-	pick_next();
-	lx_port_pend_switch();
-	lx_port_irq_unlock(s);
-}
-
-/* Reached when a thread's entry function returns. */
-static void thread_exit(void)
-{
-	lx_irq_state_t s = lx_port_irq_lock();
-
-	runnable[index_of(lx_cur_thread)] = false;
-	if (++exited < NTHREADS) {
-		pick_next();
-		lx_port_pend_switch();
-		lx_port_irq_unlock(s);
-		CHECK(false, 0); /* Not reached: the switch never returns here. */
-	}
-
-	put("ticks ");
-	put_hex(ticks);
-	put(", switches ");
-	put_hex(switches);
-	put("\n");
-	for (int i = 0; i < NTHREADS; i++) {
-		put("thread ");
-		put_hex((uint32_t)i);
-		put(": checks ");
-		put_hex(workers[i].calls);
-		put(", preempted ");
-		put_hex(workers[i].preempted);
-		put("\n");
-		CHECK(workers[i].calls > 0, i);
-		CHECK(workers[i].preempted >= 5, workers[i].preempted);
-	}
-	finish(true);
-}
-
-/* Tests. */
+/* Port checks. */
 
 static uint32_t mask_reg(void)
 {
@@ -204,7 +130,7 @@ static void wait_wraps(int n)
 
 static void test_lock(void)
 {
-	/* main() started the first thread while locked; it runs unlocked. */
+	/* lx_kernel_start() started the first thread while locked; it runs unlocked. */
 	CHECK(mask_reg() == 0, mask_reg());
 	CHECK(!lx_port_in_isr(), 0);
 
@@ -214,18 +140,19 @@ static void test_lock(void)
 	lx_port_irq_unlock(b);
 	CHECK(mask_reg() == LOCKED_MASK, mask_reg());
 
-	/* The tick and the switch both wait for the unlock. */
-	uint32_t t = ticks;
+	/* The tick and the switch both wait for the unlock. lx_next_thread is
+	 * this thread, so the switch only saves and restores it. */
+	lx_tick_t t = lx_tick_get();
 	wait_wraps(2);
-	CHECK(ticks == t, ticks - t);
+	CHECK(lx_tick_get() == t, lx_tick_get() - t);
 	CHECK(SCB_ICSR & ICSR_PENDSTSET, SCB_ICSR);
-	lx_next_thread = lx_cur_thread;
+	CHECK(lx_next_thread == lx_cur_thread, 0);
 	lx_port_pend_switch();
 	CHECK(SCB_ICSR & ICSR_PENDSVSET, SCB_ICSR);
 
 	lx_port_irq_unlock(a);
 	CHECK(mask_reg() == 0, mask_reg());
-	CHECK(ticks != t, 0);
+	CHECK(lx_tick_get() != t, 0);
 	CHECK(!(SCB_ICSR & ICSR_PENDSVSET), SCB_ICSR);
 }
 
@@ -269,63 +196,101 @@ static void test_threshold(void)
 }
 #endif
 
-static void worker(void *arg)
-{
-	struct worker *w = arg;
+/* Threads. */
 
-	CHECK(w >= workers && w < workers + NTHREADS, (uintptr_t)w);
-	if (w == &workers[NTHREADS - 1]) {
-		test_lock();
+static void timer_fn(struct lx_timer *t, void *arg)
+{
+	(void)t;
+	(void)arg;
+	CHECK(lx_port_in_isr(), 0);
+	lx_isr_sem_give(&timer_sem);
+}
+
+void ctl_entry(void *arg)
+{
+	(void)arg;
+	test_lock();
 #if LX_PORT_ARMV7M
-		test_threshold();
+	test_threshold();
 #endif
-		/* Start the others, then switch to one of them right away. */
-		end_tick = ticks + RUN_TICKS;
-		for (int i = 0; i < NTHREADS; i++)
-			runnable[i] = true;
-		preempt = true;
-		yield();
+
+	CHECK(lx_sem_init(&timer_sem, 0, UINT32_MAX) == LX_OK, 0);
+	CHECK(lx_sem_init(&done_sem, 0, NWORKERS) == LX_OK, 0);
+	CHECK(lx_timer_init(&timer, timer_fn, NULL) == LX_OK, 0);
+
+	/* Wake every TIMER_PERIOD ticks, preempting the workers, until they end. */
+	lx_tick_t start = lx_tick_get();
+	end_tick = start + RUN_TICKS;
+	CHECK(lx_timer_start(&timer, TIMER_PERIOD, TIMER_PERIOD) == LX_OK, 0);
+	uint32_t wakeups = 0, done = 0;
+	while (done < NWORKERS) {
+		lx_err_t r = lx_sem_take(&timer_sem, 10 * TIMER_PERIOD);
+		CHECK(r == LX_OK, r);
+		wakeups++;
+		while (lx_sem_take(&done_sem, LX_NO_WAIT) == LX_OK)
+			done++;
 	}
-	while (lx_tick_before(ticks, end_tick)) {
+	lx_tick_t elapsed = lx_tick_get() - start;
+	lx_timer_stop(&timer);
+
+	put("ticks ");
+	put_hex(elapsed);
+	put(", timer wakeups ");
+	put_hex(wakeups);
+	put("\n");
+	CHECK(elapsed >= RUN_TICKS && elapsed < RUN_TICKS + 20, elapsed);
+	/* The timer started at most a tick after start. */
+	CHECK(wakeups + 1 >= elapsed / TIMER_PERIOD && wakeups <= elapsed / TIMER_PERIOD, wakeups);
+	for (int i = 0; i < NWORKERS; i++) {
+		struct worker *w = &workers[i];
+		put("worker ");
+		put_hex((uint32_t)i);
+		put(": checks ");
+		put_hex(w->calls);
+		put(", first tick ");
+		put_hex(w->first - start);
+		put(", preempted ");
+		put_hex(w->preempted);
+		put("\n");
+		/* Round robin starts every worker within a few slices. */
+		CHECK(w->calls > 0 && lx_tick_before(w->first, start + RUN_TICKS / 4), w->first - start);
+		CHECK(w->preempted >= 5, w->preempted);
+	}
+	finish(true);
+}
+
+/* Spins until end_tick, then returns, which exits the thread. */
+void worker_entry(void *arg)
+{
+	(void)arg;
+	const char *name = lx_thread_self()->name;
+	CHECK(name[0] == 'w' && name[1] >= '0' && name[1] < '0' + NWORKERS, name[0]);
+	struct worker *w = &workers[name[1] - '0'];
+
+	w->first = lx_tick_get();
+	lx_tick_t last = w->first;
+	while (lx_tick_before(lx_tick_get(), end_tick)) {
 		uint32_t r;
 #if defined(__ARM_FP)
-		r = w->fp ? spin_check_fp(w->seed, 1000) : spin_check_int(w->seed, 1000);
+		r = w->fp ? spin_check_fp(w->seed, 200) : spin_check_int(w->seed, 200);
 #else
-		r = spin_check_int(w->seed, 1000);
+		r = spin_check_int(w->seed, 200);
 #endif
 		CHECK(r == 0, r);
 		w->calls++;
+		lx_tick_t now = lx_tick_get();
+		if (now - last > 1)
+			w->preempted++;
+		last = now;
 	}
+	lx_sem_give(&done_sem);
 }
 
 int main(void)
 {
-	put("lxos cortex-m port test\n");
+	put("lxos cortex-m test\n");
 	CHECK(!lx_port_in_isr(), 0);
-
-	(void)lx_port_irq_lock();
-	for (int i = 0; i < NTHREADS; i++) {
-		/* Thread 1 gets a top that is not 8-byte aligned. */
-		char *top = (char *)stacks[i] + sizeof stacks[i] - (i == 1 ? 4 : 0);
-		uint32_t *sp = lx_port_stack_init(top, worker, &workers[i], thread_exit);
-#if defined(__ARM_FP)
-		uint32_t *frame = sp + 9;
-#else
-		uint32_t *frame = sp + 8;
-#endif
-		CHECK(((uintptr_t)frame & 7) == 0, (uintptr_t)frame);
-		CHECK((char *)(frame + 8) <= top && (char *)(frame + 8) > top - 8, (uintptr_t)frame);
-		CHECK(frame[0] == (uint32_t)(uintptr_t)&workers[i], frame[0]);
-		threads[i].sp = sp;
-	}
-	/* A switch pended under the lock before the start waits for it. */
-	lx_port_pend_switch();
-	CHECK(SCB_ICSR & ICSR_PENDSVSET, SCB_ICSR);
-
-	runnable[NTHREADS - 1] = true;
-	lx_next_thread = &threads[NTHREADS - 1];
-	lx_port_tick_init(LXOS_KERNEL_TICK_HZ);
-	lx_port_start_first();
+	lx_kernel_start();
 }
 
 /* Vector table. */
