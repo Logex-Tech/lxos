@@ -33,6 +33,17 @@ keys:
           reset: {type: ident}
           switch: {type: ident}
           tick: {type: ident}
+      ld_template:
+        type: string
+        default: lxos_sections.ld
+        doc: >-
+          SECTIONS template in the port directory that the generated lxos.ld
+          includes after its MEMORY block.
+      main_stack_size:
+        type: int
+        min: 64
+        default: 1024
+        doc: Size in bytes of the main (interrupt) stack at the top of RAM; __lx_main_stack_size in lxos.ld.
       systick_clock_hz:
         type: int
         required: true

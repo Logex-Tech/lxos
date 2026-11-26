@@ -46,6 +46,13 @@ keys:
         max: 65536
         default: 512
         doc: Stack size of the idle thread in bytes.
+      mutex_pi_chain:
+        type: bool
+        default: false
+        requires: [components.mutex]
+        doc: >-
+          Follow priority inheritance through a chain of owners that wait on
+          other mutexes. Off: inheritance goes one level only.
 
   threads:
     type: list

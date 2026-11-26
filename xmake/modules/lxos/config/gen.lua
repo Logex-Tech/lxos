@@ -58,6 +58,125 @@ function _banner(sources)
     return lines
 end
 
+-- True when the configuration has a memory map. Only then does lxos own the
+-- link: it writes lxos.ld and the vector table. Targets that bring their own
+-- linker script and vectors, such as the port tests, leave soc.memory empty.
+function has_memory(config)
+    return config.soc ~= nil and config.soc.memory ~= nil and #config.soc.memory > 0
+end
+
+-- Returns the soc.irqs list sorted by number.
+function _irqs(config)
+    local irqs = {}
+    for _, line in ipairs(config.soc and config.soc.irqs or {}) do
+        table.insert(irqs, line)
+    end
+    table.sort(irqs, function (a, b) return a.irq < b.irq end)
+    return irqs
+end
+
+-- Cortex-M system exceptions 1 to 15. reset, switch and tick name an
+-- arch.handlers key; v7 marks exceptions that ARMv6-M does not have.
+local NVIC_EXCEPTIONS = {
+    {handler = "reset"}, {"NMI_Handler"}, {"HardFault_Handler"},
+    {"MemManage_Handler", v7 = true}, {"BusFault_Handler", v7 = true}, {"UsageFault_Handler", v7 = true},
+    {}, {}, {}, {}, {"SVC_Handler"}, {"DebugMon_Handler", v7 = true}, {},
+    {handler = "switch"}, {handler = "tick"},
+}
+
+-- Appends the Cortex-M vector table: the initial stack pointer, the system
+-- exceptions, then soc.irq_count (or enough for the highest irq) external
+-- lines. Handlers that the port does not provide are weak aliases of
+-- lx_default_handler, so the app overrides one by defining it.
+function _nvic_vectors(lines, config)
+    local arch = config.arch
+    local v6 = arch.isa == "armv6-m"
+    local irqs = _irqs(config)
+    local count = config.soc and config.soc.irq_count or 0
+    if #irqs > 0 then
+        count = math.max(count, irqs[#irqs].irq + 1)
+    end
+
+    local slots, weak = {}, {}
+    for i, exc in ipairs(NVIC_EXCEPTIONS) do
+        if exc.handler then
+            slots[i] = arch.handlers[exc.handler]
+        elseif exc[1] and not (v6 and exc.v7) then
+            slots[i] = exc[1]
+            table.insert(weak, exc[1])
+        else
+            slots[i] = "0"
+        end
+    end
+    for n = 0, count - 1 do
+        slots[16 + n] = "lx_default_handler"
+    end
+    for _, line in ipairs(irqs) do
+        local handler = line.handler or (line.name .. "_IRQHandler")
+        slots[16 + line.irq] = handler
+        table.insert(weak, handler)
+    end
+
+    table.insert(lines, "")
+    table.insert(lines, "/* Cortex-M vector table, placed first in flash by the arch's SECTIONS template. */")
+    table.insert(lines, "extern uint32_t __lx_main_stack_top[];")
+    for _, key in ipairs({"reset", "switch", "tick"}) do
+        table.insert(lines, format("void %s(void);", arch.handlers[key]))
+    end
+    table.insert(lines, "")
+    table.insert(lines, "void lx_default_handler(void);")
+    table.insert(lines, "void lx_default_handler(void)")
+    table.insert(lines, "{")
+    table.insert(lines, "\tfor (;;)")
+    table.insert(lines, "\t\t;")
+    table.insert(lines, "}")
+    table.insert(lines, "")
+    local declared = {}
+    for _, name in ipairs(weak) do
+        if not declared[name] then
+            declared[name] = true
+            table.insert(lines, format("void %s(void) __attribute__((weak, alias(\"lx_default_handler\")));", name))
+        end
+    end
+    table.insert(lines, "")
+    table.insert(lines, "__attribute__((section(\".vectors\"), used)) static void (*const lx_vectors[])(void) = {")
+    table.insert(lines, "\t(void (*)(void))__lx_main_stack_top,")
+    for i = 1, 15 + count do
+        local comment = i >= 16 and format(" /* IRQ %d */", i - 16) or ""
+        table.insert(lines, format("\t%s,%s", slots[i], comment))
+    end
+    table.insert(lines, "};")
+end
+
+-- Returns the text of lxos.ld, or nil when the configuration has no memory
+-- regions: the MEMORY block from soc.memory, the main stack size, and an
+-- INCLUDE of the port's SECTIONS template (found through -L <port dir>).
+function lxos_ld(result)
+    local config = result.config
+    if not has_memory(config) or not config.arch then
+        return nil
+    end
+    local memory = config.soc.memory
+    local lines = _banner(result.sources)
+    table.insert(lines, "MEMORY")
+    table.insert(lines, "{")
+    local width = 0
+    for _, region in ipairs(memory) do
+        width = math.max(width, #region.name + #region.access + 3)
+    end
+    for _, region in ipairs(memory) do
+        local length = region.length % 1024 == 0 and format("%dK", region.length // 1024) or tostring(region.length)
+        table.insert(lines, format("\t%-" .. width .. "s : ORIGIN = 0x%08X, LENGTH = %s",
+            format("%s (%s)", region.name, region.access), region.origin, length))
+    end
+    table.insert(lines, "}")
+    table.insert(lines, "")
+    table.insert(lines, format("__lx_main_stack_size = %d;", config.arch.main_stack_size))
+    table.insert(lines, "")
+    table.insert(lines, format("INCLUDE %s", config.arch.ld_template))
+    return table.concat(lines, "\n") .. "\n"
+end
+
 -- Returns the text of lxos_config.h: one macro per scalar option, named after
 -- its key path (kernel.tick_hz is LXOS_KERNEL_TICK_HZ), and one
 -- LXOS_COMPONENT_<NAME> switch, 0 or 1, per declared component.
@@ -74,6 +193,14 @@ function config_h(result)
             _defines(lines, macros)
         end
     end
+    local irqs = {}
+    for _, line in ipairs(_irqs(result.config)) do
+        table.insert(irqs, {_macro_name("irq." .. line.name), tostring(line.irq)})
+    end
+    if #irqs > 0 then
+        table.insert(lines, "")
+        _defines(lines, irqs)
+    end
     local components = {}
     for _, name in ipairs(merge.sorted_keys(result.schema.components)) do
         local on = table.contains(result.config.components or {}, name)
@@ -89,7 +216,8 @@ function config_h(result)
 end
 
 -- Returns the text of lxos_gen.c: the TCB and stack of every thread in the
--- threads list and the static thread table, in list order.
+-- threads list and the static thread table, in list order, then the vector
+-- table when the arch's interrupt model is nvic and soc.memory is set.
 function gen_c(result)
     local threads = result.config.threads or {}
     local lines = _banner(result.sources)
@@ -135,5 +263,8 @@ function gen_c(result)
     end
     table.insert(lines, "")
     table.insert(lines, format("const unsigned lx_static_thread_count = %d;", #threads))
+    if result.config.arch and result.config.arch.interrupt_model == "nvic" and has_memory(result.config) then
+        _nvic_vectors(lines, result.config)
+    end
     return table.concat(lines, "\n") .. "\n"
 end

@@ -178,12 +178,15 @@ function layers(opt)
     return result
 end
 
--- Returns the schema files: the core schema, arch/schema.yaml, then
+-- Returns the schema files: the core schema, arch/schema.yaml,
+-- soc/schema.yaml, then
 -- components/*/schema.yaml.
 function schema_files(rootdir)
     local files = {{path = path.join(os.scriptdir(), "core.yaml")}}
-    if os.isfile(path.join(rootdir, "arch", "schema.yaml")) then
-        table.insert(files, {path = path.join(rootdir, "arch", "schema.yaml")})
+    for _, dir in ipairs({"arch", "soc"}) do
+        if os.isfile(path.join(rootdir, dir, "schema.yaml")) then
+            table.insert(files, {path = path.join(rootdir, dir, "schema.yaml")})
+        end
     end
     local found = os.files(path.join(rootdir, "components", "*", "schema.yaml"))
     table.sort(found)
@@ -197,6 +200,52 @@ function schema_files(rootdir)
         end
     end
     return files
+end
+
+-- Checks what the schema cannot express: memory regions must not overlap,
+-- interrupt lines must not share a number or exceed soc.irq_count, and an
+-- nvic arch must name its reset, switch and tick handlers.
+function _check_hardware(config, state)
+    local errors = {}
+    local function err(p, fmt, ...)
+        table.insert(errors, format("%s: %s: %s", merge.where(state, p), p, format(fmt, ...)))
+    end
+    local soc = config.soc or {}
+    local memory = soc.memory or {}
+    for i, a in ipairs(memory) do
+        for j = i + 1, #memory do
+            local b = memory[j]
+            if a.origin < b.origin + b.length and b.origin < a.origin + a.length then
+                err(merge.join_item("soc.memory", b.name), "overlaps %s (0x%08X-0x%08X)", a.name, a.origin,
+                    a.origin + a.length - 1)
+            end
+        end
+        if a.origin + a.length > 0x100000000 then
+            err(merge.join_item("soc.memory", a.name), "ends past the 32-bit address space")
+        end
+    end
+    local used = {}
+    for _, line in ipairs(soc.irqs or {}) do
+        local p = merge.join_item("soc.irqs", line.name) .. ".irq"
+        if used[line.irq] then
+            err(p, "IRQ %d is already used by %s", line.irq, used[line.irq])
+        end
+        used[line.irq] = used[line.irq] or line.name
+        if soc.irq_count and soc.irq_count > 0 and line.irq >= soc.irq_count then
+            err(p, "must be less than soc.irq_count (%d), got %d", soc.irq_count, line.irq)
+        end
+    end
+    local arch = config.arch
+    if arch and arch.interrupt_model == "nvic" then
+        for _, key in ipairs({"reset", "switch", "tick"}) do
+            if not (arch.handlers and arch.handlers[key]) then
+                err("arch.handlers." .. key, "missing; the nvic vector table needs it")
+            end
+        end
+    end
+    if #errors > 0 then
+        raise(table.concat(errors, "\n"))
+    end
 end
 
 -- Loads, merges and validates one build's configuration. Returns
@@ -242,6 +291,7 @@ function load(opt)
         table.insert(sources, {layer = "overlay", file = "--lxos-set " .. item:trim()})
     end
     local config = schema.validate(sch, state)
+    _check_hardware(config, state)
     return {config = config, state = state, schema = sch, sources = sources}
 end
 
@@ -251,12 +301,21 @@ function _write(file, text)
     end
 end
 
--- Writes lxos_config.h and lxos_gen.c to outdir. Unchanged files keep their
--- time stamps, so a configuration change rebuilds only what depends on it.
+-- Writes lxos_config.h, lxos_gen.c and, when the configuration has memory
+-- regions, lxos.ld to outdir. Unchanged files keep their time stamps, so a
+-- configuration change rebuilds only what depends on it. Returns the path of
+-- lxos.ld or nil.
 function generate(result, outdir)
     os.mkdir(outdir)
     _write(path.join(outdir, "lxos_config.h"), gen.config_h(result))
     _write(path.join(outdir, "lxos_gen.c"), gen.gen_c(result))
+    local ld = gen.lxos_ld(result)
+    local ldfile = path.join(outdir, "lxos.ld")
+    if ld then
+        _write(ldfile, ld)
+        return ldfile
+    end
+    os.tryrm(ldfile)
 end
 
 -- Returns the canonical path of key and the final value at it, walking named

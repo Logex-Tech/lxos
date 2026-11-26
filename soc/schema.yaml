@@ -1,0 +1,65 @@
+# Schema of the soc: mapping that a soc layer (soc/<vendor>/<chip>.yaml) owns
+# and board or app layers refine: the memory map and the interrupt lines.
+# memory becomes the MEMORY block of lxos.ld; irqs fill the vector table in
+# lxos_gen.c and give one LXOS_IRQ_<NAME> macro each.
+doc: The chip's memory regions and interrupt lines.
+keys:
+  soc:
+    type: map
+    keys:
+      memory:
+        type: list
+        doc: >-
+          Memory regions, merged by name. The Cortex-M SECTIONS template needs
+          FLASH and RAM. Regions must not overlap.
+        items:
+          type: map
+          keys:
+            name:
+              type: ident
+              required: true
+              doc: Region name in the linker script, such as FLASH or RAM.
+            origin:
+              type: int
+              required: true
+              min: 0
+              max: 4294967295
+              doc: Start address.
+            length:
+              type: int
+              required: true
+              min: 1
+              max: 4294967296
+              doc: Size in bytes.
+            access:
+              type: string
+              default: rwx
+              values: [r, rx, rw, rwx]
+              doc: Linker region attributes.
+      irq_count:
+        type: int
+        min: 0
+        max: 496
+        default: 0
+        doc: >-
+          Number of external interrupt lines. The vector table gets this many
+          slots after the system exceptions even when irqs names fewer.
+      irqs:
+        type: list
+        doc: Interrupt lines, merged by name. Two lines must not share a number.
+        items:
+          type: map
+          keys:
+            name:
+              type: ident
+              required: true
+              doc: Line name, such as USART1.
+            irq:
+              type: int
+              required: true
+              min: 0
+              max: 495
+              doc: Interrupt number (vector table slot minus 16).
+            handler:
+              type: ident
+              doc: Handler symbol; default <name>_IRQHandler. Unset handlers run lx_default_handler.
