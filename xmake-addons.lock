@@ -1,0 +1,13 @@
+{
+    __meta__ = {
+        version = "1.0"
+    },
+    yaml = {
+        repo = {
+            branch = "master",
+            commit = "9bf30fdddc25f58bf7c966da383c8659246e0a3d",
+            url = "https://github.com/xmake-io/xmake-repo.git"
+        },
+        version = "v1.0.0"
+    }
+}
