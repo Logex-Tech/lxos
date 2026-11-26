@@ -1,0 +1,14 @@
+# arch layer: Cortex-M0+. Draft until the config schema exists; the keys
+# follow docs/PRD.md section "Seven layers build one configuration" and may be renamed by the generator plan.
+arch:
+  name: cortex-m0plus
+  isa: armv6-m
+  cflags: [-mthumb, -mcpu=cortex-m0plus]
+  port: arch/arm/cortex-m
+  interrupt_model: nvic
+  context_switch: pendsv
+  handlers:
+    reset: Reset_Handler
+    switch: PendSV_Handler
+    tick: SysTick_Handler
+  # ARMv6-M has no BASEPRI: the irq lock always masks every interrupt.

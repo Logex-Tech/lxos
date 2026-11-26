@@ -1,0 +1,16 @@
+# arch layer: Cortex-M4F. Draft until the config schema exists; the keys
+# follow docs/PRD.md section "Seven layers build one configuration" and may be renamed by the generator plan.
+arch:
+  name: cortex-m4f
+  isa: armv7e-m
+  cflags: [-mthumb, -mcpu=cortex-m4, -mfloat-abi=hard, -mfpu=fpv4-sp-d16]
+  port: arch/arm/cortex-m
+  interrupt_model: nvic
+  context_switch: pendsv
+  handlers:
+    reset: Reset_Handler
+    switch: PendSV_Handler
+    tick: SysTick_Handler
+  options:
+    nvic_prio_bits: 4    # LXOS_ARCH_NVIC_PRIO_BITS, from the soc layer
+    irq_lock_prio: 4     # LXOS_ARCH_IRQ_LOCK_PRIO

@@ -37,3 +37,5 @@ for _, file in ipairs(os.files("tests/kernel/test_*.c")) do
 		add_tests("default")
 		add_deps("lxos_kernel")
 end
+
+includes("arch/arm/cortex-m/xmake.lua")
