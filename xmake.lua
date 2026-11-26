@@ -5,6 +5,10 @@ add_addons("yaml 1.0.0")
 set_languages("c11")
 set_warnings("allextra", "error")
 
+if is_plat("linux") then
+	includes("arch/host")
+end
+
 -- Kernel API headers. Until the generator exists they build against the
 -- hand-written lxos_config.h in kernel/stub/; on the host the port is arch/host.
 target("lxos_api")
@@ -20,6 +24,9 @@ for _, file in ipairs(os.files("tests/kernel/test_*.c")) do
 		set_kind("binary")
 		set_group("tests")
 		add_deps("lxos_api")
+		if is_plat("linux") then
+			add_deps("lxos_port_host")
+		end
 		add_files(file)
 		add_tests("default")
 end
