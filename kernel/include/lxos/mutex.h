@@ -1,9 +1,10 @@
 /* Recursive mutexes with priority inheritance. Threads only; ISRs cannot use them.
  *
- * MVP inheritance goes one level: a waiter raises the owner's priority, and
- * the owner drops back to its base priority when it releases the mutex. Chained
- * inheritance through several mutexes is a later option
- * (LXOS_KERNEL_MUTEX_PI_CHAIN). */
+ * A waiter raises the owner's priority. On release the owner drops to the
+ * highest of its base priority and the top waiter of each mutex it still
+ * holds. By default inheritance goes one level; with
+ * LXOS_KERNEL_MUTEX_PI_CHAIN it follows a chain of owners blocked on other
+ * mutexes. */
 #ifndef LXOS_MUTEX_H
 #define LXOS_MUTEX_H
 
@@ -16,6 +17,7 @@ struct lx_thread;
 struct lx_mutex {
 	struct lx_list waiters;
 	struct lx_thread *owner;
+	struct lx_mutex *held_next; /* Next mutex in owner->held. */
 	uint16_t nest; /* How many times the owner has locked it. */
 };
 

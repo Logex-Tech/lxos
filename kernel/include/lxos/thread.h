@@ -6,6 +6,8 @@
 
 typedef void (*lx_thread_entry_t)(void *arg);
 
+struct lx_mutex;
+
 /* Thread control block. The caller provides the memory; fields other than
  * name are private to the kernel and may change. */
 struct lx_thread {
@@ -19,6 +21,9 @@ struct lx_thread {
 	lx_prio_t prio;       /* Current priority, raised by mutex inheritance. */
 	lx_prio_t base_prio;  /* Priority set by the user. */
 	uint8_t state;        /* LX_THREAD_* state, see kernel/src. */
+#if LXOS_COMPONENT_MUTEX
+	struct lx_mutex *held; /* Mutexes the thread holds, linked by held_next. */
+#endif
 #if LXOS_KERNEL_TIMESLICE_MS > 0
 	lx_tick_t slice_left; /* Ticks left in the current time slice. */
 #endif
@@ -32,8 +37,8 @@ lx_err_t lx_thread_create(struct lx_thread *t, const char *name, lx_thread_entry
 			  void *arg, void *stack, size_t stack_size, lx_prio_t prio);
 
 /* Removes t from the scheduler. A thread that returns from its entry function
- * or calls lx_thread_exit() is deleted the same way. Mutexes it holds are not
- * released. */
+ * or calls lx_thread_exit() is deleted the same way. Each mutex it holds is
+ * released to its highest-priority waiter. */
 lx_err_t lx_thread_delete(struct lx_thread *t);
 __attribute__((noreturn)) void lx_thread_exit(void);
 
@@ -50,8 +55,8 @@ void lx_thread_sleep(lx_tick_t ticks);
 
 struct lx_thread *lx_thread_self(void);
 
-/* Changes the base priority. A priority raised by a mutex stays raised until
- * the mutex is released. */
+/* Changes the base priority. The thread still runs at least at the priority
+ * of the top waiter of each mutex it holds. */
 lx_err_t lx_thread_set_prio(struct lx_thread *t, lx_prio_t prio);
 
 /* While the scheduler is locked the calling thread keeps the CPU; interrupts

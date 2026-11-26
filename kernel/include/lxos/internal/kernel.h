@@ -117,6 +117,17 @@ static inline struct lx_thread *lx_wait_first(struct lx_list *q)
 	return lx_list_empty(q) ? NULL : LX_THREAD_OF(q->next);
 }
 
+#if LXOS_COMPONENT_MUTEX
+/* ---- mutex.c ---- */
+
+/* The priority t should run at: its base priority, raised to the top waiter
+ * of each mutex it holds. */
+lx_prio_t lx_mutex_prio(struct lx_thread *t);
+/* Releases every mutex t holds, each to its top waiter. lx_thread_delete()
+ * calls it after marking t DEAD. */
+void lx_mutex_release_all(struct lx_thread *t);
+#endif
+
 /* ---- init.c ---- */
 
 /* The idle thread, at LX_PRIO_LOWEST. It cannot be suspended, deleted, or

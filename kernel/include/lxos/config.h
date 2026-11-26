@@ -30,6 +30,11 @@
 #error "LXOS_KERNEL_MAX_PRIORITIES must be between 1 and 32"
 #endif
 
+/* Options that are off unless the generator turns them on. */
+#ifndef LXOS_KERNEL_MUTEX_PI_CHAIN
+#define LXOS_KERNEL_MUTEX_PI_CHAIN 0
+#endif
+
 /* Components the app did not enable are compiled out. */
 #ifndef LXOS_COMPONENT_SEM
 #define LXOS_COMPONENT_SEM 0

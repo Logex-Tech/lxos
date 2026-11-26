@@ -22,6 +22,9 @@ lx_err_t lx_thread_create(struct lx_thread *t, const char *name, lx_thread_entry
 	lx_list_init(&t->node);
 	lx_list_init(&t->tnode);
 	t->wait_obj = NULL;
+#if LXOS_COMPONENT_MUTEX
+	t->held = NULL;
+#endif
 	t->prio = prio;
 	t->base_prio = prio;
 	t->name = name;
@@ -53,6 +56,9 @@ lx_err_t lx_thread_delete(struct lx_thread *t)
 	t->state = LX_THREAD_DEAD;
 	if (t == lx_cur_thread)
 		lx_sched_lock_nest = 0; /* The lock belonged to the deleted thread. */
+#if LXOS_COMPONENT_MUTEX
+	lx_mutex_release_all(t);
+#endif
 	lx_sched_resched();
 	lx_port_irq_unlock(irq);
 	return LX_OK;
@@ -143,11 +149,11 @@ lx_err_t lx_thread_set_prio(struct lx_thread *t, lx_prio_t prio)
 	if (t->state == LX_THREAD_DEAD)
 		err = LX_ERR_STATE;
 	else {
-		/* Keep a priority raised by a mutex unless the new base is higher. */
-		bool raised = t->prio != t->base_prio;
 		t->base_prio = prio;
-		if (!raised || prio < t->prio)
-			lx_sched_set_prio(t, prio);
+#if LXOS_COMPONENT_MUTEX
+		prio = lx_mutex_prio(t); /* Keep the raise from mutexes it holds. */
+#endif
+		lx_sched_set_prio(t, prio);
 	}
 	lx_port_irq_unlock(irq);
 	return err;

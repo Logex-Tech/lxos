@@ -247,14 +247,18 @@ static void case_sched_locked(void)
 	CHECK(m1.owner == NULL);
 }
 
+static void log_and_return_m(void *arg)
+{
+	log_c(*(const char *)arg);
+}
+
 static void lock_and_return(void *arg)
 {
 	(void)arg;
 	CHECK(lx_mutex_lock(&m1, LX_WAIT_FOREVER) == LX_OK);
 }
 
-/* A deleted owner: the next lock releases the mutex on its behalf, which
- * hands it to the waiter already blocked on it. */
+/* Deleting an owner releases its mutexes to their top waiters. */
 static void case_dead_owner(void)
 {
 	lx_mutex_init(&m1);
@@ -264,23 +268,43 @@ static void case_dead_owner(void)
 	spawn(1, locker, "w", 8);
 	CHECK(helpers[0].prio == 8);
 	CHECK(lx_thread_delete(&helpers[0]) == LX_OK);
-	CHECK(m1.owner == &helpers[0]); /* Deleting does not release. */
-	/* w outranks main, so it gets m1 first and hands it on. */
-	CHECK(lx_mutex_lock(&m1, LX_WAIT_FOREVER) == LX_OK);
+	/* w outranks main, so it gets m1 at once, runs, and unlocks. */
 	CHECK(strcmp(log_buf, "aw") == 0);
-	CHECK(m1.owner == lx_thread_self() && m1.nest == 1);
-	CHECK(lx_mutex_unlock(&m1) == LX_OK);
+	CHECK(m1.owner == NULL && helpers[1].state == LX_THREAD_DEAD);
 
 	/* An owner that returned while holding the mutex, with no waiters. */
 	spawn(2, lock_and_return, NULL, MAIN_PRIO - 1);
-	CHECK(m1.owner == &helpers[2] && helpers[2].state == LX_THREAD_DEAD);
+	CHECK(helpers[2].state == LX_THREAD_DEAD && m1.owner == NULL);
 	CHECK(lx_mutex_lock(&m1, LX_NO_WAIT) == LX_OK);
 	CHECK(m1.owner == lx_thread_self() && m1.nest == 1);
 	CHECK(lx_mutex_unlock(&m1) == LX_OK);
 }
 
-/* One level: L holds m1 and parks; M holds m2 and waits for m1; H waits for
- * m2. H raises M, but not L, which M waits for. */
+/* A deleted owner's TCB is reused for a new thread before anyone locks the
+ * mutex again: the new thread must not own it. */
+static void case_reused_tcb(void)
+{
+	lx_mutex_init(&m1);
+	log_reset();
+	spawn(0, holder, "a", 20);
+	lx_thread_sleep(1);
+	CHECK(m1.owner == &helpers[0]);
+	CHECK(lx_thread_delete(&helpers[0]) == LX_OK);
+	spawn(0, holder, "b", 20); /* Same TCB; takes m1 itself and parks. */
+	lx_thread_sleep(1);
+	CHECK(strcmp(log_buf, "ab") == 0);
+	CHECK(m1.owner == &helpers[0] && m1.nest == 1 && helpers[0].held == &m1);
+	CHECK(lx_thread_delete(&helpers[0]) == LX_OK);
+	spawn(0, log_and_return_m, "c", MAIN_PRIO - 1); /* Same TCB, no mutex. */
+	CHECK(strcmp(log_buf, "abc") == 0);
+	CHECK(m1.owner == NULL);
+	CHECK(lx_mutex_lock(&m1, LX_NO_WAIT) == LX_OK);
+	CHECK(m1.owner == lx_thread_self() && m1.nest == 1);
+	CHECK(lx_mutex_unlock(&m1) == LX_OK);
+}
+
+/* L holds m1 and parks; M holds m2 and waits for m1; H waits for m2. H
+ * raises M; with LXOS_KERNEL_MUTEX_PI_CHAIN it raises L too. */
 static void chain_mid(void *arg)
 {
 	(void)arg;
@@ -310,13 +334,83 @@ static void case_one_level(void)
 	lx_thread_sleep(1);
 	CHECK(m2.owner == &helpers[1] && helpers[0].prio == 15);
 	spawn(2, high_m2, NULL, 5);
-	CHECK(helpers[1].prio == 5 && helpers[0].prio == 15);
+	CHECK(helpers[1].prio == 5);
+	CHECK(helpers[0].prio == (LXOS_KERNEL_MUTEX_PI_CHAIN ? 5 : 15));
 	unpark();
+#if LXOS_KERNEL_MUTEX_PI_CHAIN
+	/* L runs at H's priority up to its release; M keeps 5 while it holds m2. */
+	CHECK(strcmp(log_buf, "lmh") == 0);
+#else
 	CHECK(strcmp(log_buf, "l") == 0); /* L at 15 waits below main. */
+#endif
 	lx_thread_sleep(1);
 	CHECK(strcmp(log_buf, "lmhL") == 0);
 	CHECK(helpers[0].state == LX_THREAD_DEAD && helpers[1].state == LX_THREAD_DEAD &&
 	      helpers[2].state == LX_THREAD_DEAD);
+	CHECK(m1.owner == NULL && m2.owner == NULL);
+}
+
+/* Releasing one of two held mutexes keeps the raise from the other one. */
+static void case_two_mutexes(void)
+{
+	lx_mutex_init(&m1);
+	lx_mutex_init(&m2);
+	log_reset();
+	CHECK(lx_mutex_lock(&m1, LX_WAIT_FOREVER) == LX_OK);
+	CHECK(lx_mutex_lock(&m2, LX_WAIT_FOREVER) == LX_OK);
+	spawn(0, locker, "a", 6);  /* Waits for m1. */
+	spawn(1, high_m2, NULL, 4); /* Waits for m2. */
+	CHECK(lx_thread_self()->prio == 4);
+	CHECK(lx_mutex_unlock(&m2) == LX_OK);
+	CHECK(strcmp(log_buf, "h") == 0);
+	CHECK(lx_thread_self()->prio == 6); /* a still waits for m1. */
+	CHECK(lx_thread_set_prio(lx_thread_self(), MAIN_PRIO + 1) == LX_OK);
+	CHECK(lx_thread_self()->prio == 6);
+	CHECK(lx_mutex_unlock(&m1) == LX_OK);
+	CHECK(strcmp(log_buf, "ha") == 0);
+	CHECK(lx_thread_self()->prio == MAIN_PRIO + 1);
+	CHECK(lx_thread_set_prio(lx_thread_self(), MAIN_PRIO) == LX_OK);
+	CHECK(lx_thread_self()->held == NULL);
+}
+
+/* A deadlock cycle must not hang the chain walk: A holds m1 and wants m2,
+ * B holds m2 and wants m1, then H wants m1 and raises A, which the chain
+ * passes on to B and stops at A. */
+static void cycle_a(void *arg)
+{
+	(void)arg;
+	lx_mutex_lock(&m1, LX_WAIT_FOREVER);
+	park();
+	lx_mutex_lock(&m2, LX_WAIT_FOREVER);
+}
+
+static void cycle_b(void *arg)
+{
+	(void)arg;
+	lx_mutex_lock(&m2, LX_WAIT_FOREVER);
+	lx_mutex_lock(&m1, LX_WAIT_FOREVER);
+}
+
+static void case_cycle(void)
+{
+	lx_mutex_init(&m1);
+	lx_mutex_init(&m2);
+	spawn(0, cycle_a, NULL, 14);
+	lx_thread_sleep(1);
+	spawn(1, cycle_b, NULL, 12);
+	lx_thread_sleep(1);
+	unpark();
+	lx_thread_sleep(1);
+	CHECK(helpers[0].state == LX_THREAD_BLOCKED && helpers[1].state == LX_THREAD_BLOCKED);
+	CHECK(helpers[0].prio == 12 && helpers[1].prio == 12);
+	spawn(2, locker, "x", 5);
+	CHECK(helpers[2].state == LX_THREAD_BLOCKED && helpers[0].prio == 5);
+	CHECK(helpers[1].prio == (LXOS_KERNEL_MUTEX_PI_CHAIN ? 5 : 12));
+	/* Deleting H, then A, lets B take m1 and return, releasing both. */
+	CHECK(lx_thread_delete(&helpers[2]) == LX_OK);
+	CHECK(lx_thread_delete(&helpers[0]) == LX_OK);
+	lx_thread_sleep(1);
+	CHECK(helpers[1].state == LX_THREAD_DEAD);
 	CHECK(m1.owner == NULL && m2.owner == NULL);
 }
 
@@ -331,7 +425,10 @@ static void main_thread(void *arg)
 	case_set_prio_while_raised();
 	case_sched_locked();
 	case_dead_owner();
+	case_reused_tcb();
+	case_two_mutexes();
 	case_one_level();
+	case_cycle();
 	printf("test_mutex: %d failure(s)\n", failures);
 	exit(failures != 0);
 }
