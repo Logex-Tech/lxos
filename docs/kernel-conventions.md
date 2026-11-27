@@ -79,4 +79,4 @@ MVP 先实现简单的做法。下面的宏名已经预留，以后作为配置�
 | `LXOS_KERNEL_MUTEX_PI_CHAIN`（已实现，YAML 键 `kernel.mutex_pi_chain`，默认 false） | 优先级只继承一层。释放互斥锁时，优先级恢复为基础优先级与仍持有的各锁最高等待者中最高的一个。 | 沿着“持有者又在等另一把锁”的链继续提升。 |
 | `LXOS_KERNEL_TIMER_THREAD` | 定时器回调在 tick 中断中运行，只能调用 `lx_isr_*`。 | 回调在专用定时器线程中运行。 |
 | `LXOS_ARCH_FPU_LAZY` | QingKe V4F 每次切换都保存 FPU 寄存器。 | 按 `mstatus.FS` 惰性保存。 |
-| `LXOS_ARCH_IRQ_LOCK_GLOBAL` | 临界区使用优先级阈值。 | 关闭全部中断。Cortex-M0+ 只能用这种方式。 |
+| `LXOS_ARCH_IRQ_LOCK_GLOBAL`（YAML 键 `arch.irq_lock_global`，默认 false） | 临界区使用优先级阈值。 | 关闭全部中断。Cortex-M0+ 只能用这种方式。 |

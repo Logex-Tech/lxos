@@ -22,7 +22,8 @@ keys:
         doc: Directory of the port C code, such as arch/arm/cortex-m.
       interrupt_model:
         type: string
-        doc: Interrupt controller, such as nvic.
+        values: [nvic, pfic]
+        doc: Interrupt controller; nvic (Cortex-M) or pfic (QingKe) also selects the generated vector table.
       context_switch:
         type: string
         doc: How the port switches threads, such as pendsv.
@@ -60,5 +61,19 @@ keys:
         min: 1
         default: 4
         doc: >-
-          lx_port_irq_lock() masks interrupts of this NVIC priority and lower
-          urgency (ARMv7-M only); must be below 2^nvic_prio_bits.
+          lx_port_irq_lock() masks interrupts of this priority number and lower
+          urgency. The hardware threshold is irq_lock_prio << (8 - prio_bits),
+          where prio_bits is nvic_prio_bits on Cortex-M (ARMv7-M only) and is
+          fixed by the port on QingKe (3 on V4, 2 on V2A); the port checks the
+          range.
+      irq_lock_global:
+        type: bool
+        default: false
+        doc: >-
+          lx_port_irq_lock() masks every interrupt instead (PRIMASK on Cortex-M,
+          mstatus.MIE on QingKe), as on QEMU, which has no PFIC.
+      hpe:
+        type: bool
+        doc: >-
+          QingKe hardware prologue/epilogue (needs WCH GCC). QingKe arch layers
+          set it; other cores leave it unset, so LXOS_ARCH_HPE is not defined.

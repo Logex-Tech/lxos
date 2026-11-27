@@ -34,7 +34,7 @@ board 层的 `soc:` 和 soc 层的 `arch:` 只用来找文件，不参与合并�
 
 `soc:` 映射的键由 `soc/schema.yaml` 声明：`soc.memory`（按 `name` 合并的区域列表：`origin`、`length`、`access`）、`soc.irq_count` 和 `soc.irqs`（按 `name` 合并：`irq`、可选 `handler`）。校验时，内存区域重叠、两条中断线使用同一个中断号、中断号不小于 `soc.irq_count`（非 0 时）都会报错。
 
-`arch:` 映射的键由 `arch/schema.yaml` 声明，例如 `arch.systick_clock_hz`（必填，通常由 board 层给出）、`arch.nvic_prio_bits` 和 `arch.irq_lock_prio`（默认 4）。只有某一层设置了 `arch:` 映射时才检查必填键。
+`arch:` 映射的键由 `arch/schema.yaml` 声明，例如 `arch.systick_clock_hz`（必填，通常由 board 层给出）、`arch.nvic_prio_bits` 和 `arch.irq_lock_prio`（默认 4；阈值为 `irq_lock_prio << (8 - prio_bits)`，QingKe 的 prio_bits 由移植固定）、`arch.irq_lock_global`（默认 false，临界区改为关闭全部中断）、`arch.hpe`（没有默认值：不设置时不定义 `LXOS_ARCH_HPE`，由 QingKe 移植按编译器是否为 WCH GCC 决定）。只有某一层设置了 `arch:` 映射时才检查必填键。
 
 `peripheral` 和 `device` 层还没有实现，见下文“尚未实现”。
 
@@ -96,6 +96,11 @@ keys:                  # 顶层键，每个都是一个 schema 节点
   - 其他系统异常使用 CMSIS 名字（`NMI_Handler`、`HardFault_Handler`、`MemManage_Handler`、`BusFault_Handler`、`UsageFault_Handler`、`SVC_Handler`、`DebugMon_Handler`）；`arch.isa: armv6-m` 时 MemManage、BusFault、UsageFault、DebugMon 槽位为 0。
   - 外部中断共 `max(soc.irq_count, 最大 irq + 1)` 个槽位。`soc.irqs` 中的线使用 `handler`，没写时为 `<name>_IRQHandler`；其余槽位为 `lx_default_handler`（死循环）。
   - 所有非移植层的处理函数都是 `lx_default_handler` 的弱别名，应用定义同名函数即可覆盖。覆盖的函数不能和 `lxos_gen.c` 在同一个编译单元中（GCC 会报重复定义），所以应通过 `lxos.link` 单独编译 `lxos_gen.c`，不要 `#include` 它。
+- `arch.interrupt_model: pfic`（QingKe）且配置有 `soc.memory` 时，`lxos_gen.c` 中是 PFIC 向量表：
+  - 第 0 槽是移植层自己的复位跳转（`.lx_reset` 段中 4 字节的 `j Reset_Handler`，norvc），移植的 SECTIONS 模板把 `KEEP(*(.lx_reset)) KEEP(*(.vectors))` 紧挨着放在 FLASH 开头。生成的 `.vectors` 从第 1 槽开始，每槽一个绝对地址，`mtvec` = 跳转地址 | 3。
+  - 系统槽：2 `NMI_Handler`、3 `HardFault_Handler`、5 `Ecall_M_Mode_Handler`、8 `Ecall_U_Mode_Handler`、9 `Break_Point_Handler`、12 `arch.handlers.tick`、14 `arch.handlers.switch`，其余为 0。`arch.isa: rv32ec`（V2A）时 5、8、9 为 0。
+  - `soc.irqs[].irq` 是 WCH 头文件中的绝对 IRQn，外部中断从 16 开始，小于 16 报错；`soc.irq_count` 是包括 0–15 在内的总槽数（CH32V003 为 39）。
+- 两种向量表中，`arch.handlers` 的三个处理函数只声明为普通外部函数，不做弱别名：移植从静态库链接时，弱定义会让链接器不再拉入移植层的强定义。
 - `lxos.ld`：只在配置有 `soc.memory` 时生成。内容为按 `soc.memory` 生成的 `MEMORY` 区段、`__lx_main_stack_size = <arch.main_stack_size>;`，以及 `INCLUDE <arch.ld_template>`（默认 `lxos_sections.ld`，在移植目录中）。Cortex-M 模板需要 `FLASH` 和 `RAM` 两个区域。
 
 宏按键名排序，线程按列表顺序输出。文件头注释列出各层的相对路径，不含时间和绝对路径，所以相同输入生成逐字节相同的文件。
@@ -115,5 +120,4 @@ keys:                  # 顶层键，每个都是一个 schema 节点
 以下 PRD 要求留给后续工作，它们依赖还不存在的 arch、soc 和板级 YAML：
 
 - `peripheral`/`device` 类型默认值层，外设基地址、引脚宏，外设实例表。
-- QingKe 的 PFIC 中断表（等 QingKe 移植给出符号和模板）。
 - 合并结果缓存（PRD 风险表中“`xmake f` 超过 2 秒”时再做）。

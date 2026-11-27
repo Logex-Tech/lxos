@@ -42,8 +42,9 @@ keys:
         max: 496
         default: 0
         doc: >-
-          Number of external interrupt lines. The vector table gets this many
-          slots after the system exceptions even when irqs names fewer.
+          Size of the interrupt table even when irqs names fewer lines. nvic:
+          the number of external lines after the 16 system exceptions. pfic:
+          the total number of slots, 0-15 included (CH32V003: 39).
       irqs:
         type: list
         doc: Interrupt lines, merged by name. Two lines must not share a number.
@@ -59,7 +60,7 @@ keys:
               required: true
               min: 0
               max: 495
-              doc: Interrupt number (vector table slot minus 16).
+              doc: Interrupt number. nvic counts from the first external line (slot minus 16); pfic uses the absolute IRQn of the WCH headers, so external lines start at 16.
             handler:
               type: ident
               doc: Handler symbol; default <name>_IRQHandler. Unset handlers run lx_default_handler.

@@ -213,8 +213,9 @@ function schema_files(rootdir)
 end
 
 -- Checks what the schema cannot express: memory regions must not overlap,
--- interrupt lines must not share a number or exceed soc.irq_count, and an
--- nvic arch must name its reset, switch and tick handlers.
+-- interrupt lines must not share a number or exceed soc.irq_count, an nvic
+-- or pfic arch must name its reset, switch and tick handlers, and PFIC
+-- external lines start at 16.
 function _check_hardware(config, state)
     local errors = {}
     local function err(p, fmt, ...)
@@ -246,10 +247,20 @@ function _check_hardware(config, state)
         end
     end
     local arch = config.arch
-    if arch and arch.interrupt_model == "nvic" then
+    local model = arch and arch.interrupt_model
+    if model == "nvic" or model == "pfic" then
         for _, key in ipairs({"reset", "switch", "tick"}) do
             if not (arch.handlers and arch.handlers[key]) then
-                err("arch.handlers." .. key, "missing; the nvic vector table needs it")
+                err("arch.handlers." .. key, "missing; the %s vector table needs it", model)
+            end
+        end
+    end
+    if model == "pfic" then
+        -- PFIC numbers are absolute; slots 0-15 come from the port.
+        for _, line in ipairs(soc.irqs or {}) do
+            if line.irq < 16 then
+                err(merge.join_item("soc.irqs", line.name) .. ".irq",
+                    "PFIC external lines start at 16, got %d; system slots come from arch.handlers", line.irq)
             end
         end
     end

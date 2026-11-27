@@ -403,6 +403,70 @@ INCLUDE lxos_sections.ld
         end
     end)
 
+    _case("pfic: absolute IRQn slots after the port's reset jump; port handlers are not weak", function ()
+        local pfic = [[
+soc:
+  memory:
+    - {name: FLASH, origin: 0x0, length: 0x4000, access: rx}
+    - {name: RAM, origin: 0x20000000, length: 0x800}
+  irq_count: 20
+  irqs:
+    - {name: USART1, irq: 18}
+arch:
+  interrupt_model: pfic
+  isa: rv32ec
+  handlers: {reset: Reset_Handler, switch: SW_Handler, tick: SysTick_Handler}
+  hpe: true
+  irq_lock_global: true
+]]
+        local r = _load({app = true, files = _app(pfic)})
+        local c = gen.gen_c(r)
+        local table_text = c:match("lx_vectors%[%]%)%(void%) = {\n(.-)};")
+        if not table_text then
+            raise("lxos_gen.c has no vector table:\n%s", c)
+        end
+        local slots = {}
+        for slot in table_text:gmatch("\t([^,]+),") do
+            table.insert(slots, slot)
+        end
+        -- slots[i] is PFIC slot i; slot 0 is the port's jump, so 19 entries.
+        _eq(#slots, 19, "slot count")
+        _eq(slots[2], "NMI_Handler", "NMI")
+        _eq(slots[3], "HardFault_Handler", "HardFault")
+        _eq(slots[5], "0", "no Ecall on V2A")
+        _eq(slots[12], "SysTick_Handler", "tick")
+        _eq(slots[14], "SW_Handler", "switch")
+        _eq(slots[16], "lx_default_handler", "IRQ 16")
+        _eq(slots[18], "USART1_IRQHandler", "IRQ 18")
+        for _, part in ipairs({"void SysTick_Handler(void);\n", "void SW_Handler(void);\n",
+                "void USART1_IRQHandler(void) __attribute__((weak"}) do
+            if not c:find(part, 1, true) then
+                raise("lxos_gen.c lacks %q:\n%s", part, c)
+            end
+        end
+        if c:find("SysTick_Handler(void) __attribute__((weak", 1, true) then
+            raise("port handler is weak:\n%s", c)
+        end
+        local h = gen.config_h(r)
+        for _, pat in ipairs({"#define LXOS_ARCH_HPE%s+1\n", "#define LXOS_ARCH_IRQ_LOCK_GLOBAL%s+1\n",
+                "#define LXOS_IRQ_USART1 18\n"}) do
+            if not h:find(pat) then
+                raise("lxos_config.h lacks %s:\n%s", pat, h)
+            end
+        end
+        -- V4 has the Ecall and Break_Point slots.
+        c = gen.gen_c(_load({app = true, files = _app((pfic:gsub("rv32ec", "rv32imafc")))}))
+        if not c:find("\tEcall_M_Mode_Handler,\n", 1, true) or not c:find("\tBreak_Point_Handler,\n", 1, true) then
+            raise("V4 table lacks Ecall/Break_Point:\n%s", c)
+        end
+        -- Cortex-M configs do not define LXOS_ARCH_HPE.
+        if gen.config_h(_load({})):find("LXOS_ARCH_HPE", 1, true) then
+            raise("LXOS_ARCH_HPE defined without a QingKe arch")
+        end
+        _fails(function () _load({app = true, files = _app((pfic:gsub("irq: 18", "irq: 12")))}) end,
+            {"soc.irqs[USART1].irq: PFIC external lines start at 16, got 12"})
+    end)
+
     _case("overlapping memory, shared IRQ numbers and IRQs past irq_count are errors", function ()
         _fails(function () _load({app = true, overlays = {"o.yaml"}, files = _app(SOC_MAP, {["o.yaml"] = [[
 soc:

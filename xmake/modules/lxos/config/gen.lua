@@ -84,6 +84,87 @@ local NVIC_EXCEPTIONS = {
     {handler = "switch"}, {handler = "tick"},
 }
 
+-- QingKe PFIC system slots 1 to 15 (slot 0 is the port's reset jump in
+-- .lx_reset). switch and tick name an arch.handlers key; v4 marks slots that
+-- QingKe V2A (rv32ec) does not have.
+local PFIC_EXCEPTIONS = {
+    {}, {"NMI_Handler"}, {"HardFault_Handler"}, {}, {"Ecall_M_Mode_Handler", v4 = true}, {}, {},
+    {"Ecall_U_Mode_Handler", v4 = true}, {"Break_Point_Handler", v4 = true}, {}, {},
+    {handler = "tick"}, {}, {handler = "switch"}, {},
+}
+
+function _default_handler(lines)
+    table.insert(lines, "void lx_default_handler(void);")
+    table.insert(lines, "void lx_default_handler(void)")
+    table.insert(lines, "{")
+    table.insert(lines, "\tfor (;;)")
+    table.insert(lines, "\t\t;")
+    table.insert(lines, "}")
+    table.insert(lines, "")
+end
+
+-- Appends declarations for the port's handlers (plain, so a port linked from
+-- a static library is still pulled in) and weak aliases of
+-- lx_default_handler for every other handler name in weak.
+function _handler_decls(lines, arch, weak)
+    for _, key in ipairs({"reset", "switch", "tick"}) do
+        table.insert(lines, format("void %s(void);", arch.handlers[key]))
+    end
+    table.insert(lines, "")
+    _default_handler(lines)
+    local declared = {}
+    for _, name in ipairs(weak) do
+        if not declared[name] then
+            declared[name] = true
+            table.insert(lines, format("void %s(void) __attribute__((weak, alias(\"lx_default_handler\")));", name))
+        end
+    end
+    table.insert(lines, "")
+end
+
+-- Appends the QingKe PFIC vector table: absolute handler addresses for
+-- slots 1 to soc.irq_count - 1 (mtvec mode 3). soc.irqs numbers are absolute
+-- PFIC IRQn, so external lines start at 16. The port places its reset jump
+-- (section .lx_reset) right before .vectors.
+function _pfic_vectors(lines, config)
+    local arch = config.arch
+    local v2a = arch.isa == "rv32ec"
+    local irqs = _irqs(config)
+    local count = math.max(config.soc.irq_count or 0, 16)
+    if #irqs > 0 then
+        count = math.max(count, irqs[#irqs].irq + 1)
+    end
+    local slots, weak = {}, {}
+    for i, exc in ipairs(PFIC_EXCEPTIONS) do
+        if exc.handler then
+            slots[i] = arch.handlers[exc.handler]
+        elseif exc[1] and not (v2a and exc.v4) then
+            slots[i] = exc[1]
+            table.insert(weak, exc[1])
+        else
+            slots[i] = "0"
+        end
+    end
+    for n = 16, count - 1 do
+        slots[n] = "lx_default_handler"
+    end
+    for _, line in ipairs(irqs) do
+        local handler = line.handler or (line.name .. "_IRQHandler")
+        slots[line.irq] = handler
+        table.insert(weak, handler)
+    end
+
+    table.insert(lines, "")
+    table.insert(lines, "/* QingKe PFIC vector table, slots 1 and up; the port's reset jump in .lx_reset is slot 0. */")
+    _handler_decls(lines, arch, weak)
+    table.insert(lines, "__attribute__((section(\".vectors\"), used)) static void (*const lx_vectors[])(void) = {")
+    for i = 1, count - 1 do
+        local comment = i >= 16 and format(" /* IRQ %d */", i) or ""
+        table.insert(lines, format("\t%s,%s", slots[i], comment))
+    end
+    table.insert(lines, "};")
+end
+
 -- Appends the Cortex-M vector table: the initial stack pointer, the system
 -- exceptions, then soc.irq_count (or enough for the highest irq) external
 -- lines. Handlers that the port does not provide are weak aliases of
@@ -120,25 +201,7 @@ function _nvic_vectors(lines, config)
     table.insert(lines, "")
     table.insert(lines, "/* Cortex-M vector table, placed first in flash by the arch's SECTIONS template. */")
     table.insert(lines, "extern uint32_t __lx_main_stack_top[];")
-    for _, key in ipairs({"reset", "switch", "tick"}) do
-        table.insert(lines, format("void %s(void);", arch.handlers[key]))
-    end
-    table.insert(lines, "")
-    table.insert(lines, "void lx_default_handler(void);")
-    table.insert(lines, "void lx_default_handler(void)")
-    table.insert(lines, "{")
-    table.insert(lines, "\tfor (;;)")
-    table.insert(lines, "\t\t;")
-    table.insert(lines, "}")
-    table.insert(lines, "")
-    local declared = {}
-    for _, name in ipairs(weak) do
-        if not declared[name] then
-            declared[name] = true
-            table.insert(lines, format("void %s(void) __attribute__((weak, alias(\"lx_default_handler\")));", name))
-        end
-    end
-    table.insert(lines, "")
+    _handler_decls(lines, arch, weak)
     table.insert(lines, "__attribute__((section(\".vectors\"), used)) static void (*const lx_vectors[])(void) = {")
     table.insert(lines, "\t(void (*)(void))__lx_main_stack_top,")
     for i = 1, 15 + count do
@@ -217,7 +280,7 @@ end
 
 -- Returns the text of lxos_gen.c: the TCB and stack of every thread in the
 -- threads list and the static thread table, in list order, then the vector
--- table when the arch's interrupt model is nvic and soc.memory is set.
+-- table when the arch's interrupt model is nvic or pfic and soc.memory is set.
 function gen_c(result)
     local threads = result.config.threads or {}
     local lines = _banner(result.sources)
@@ -263,8 +326,11 @@ function gen_c(result)
     end
     table.insert(lines, "")
     table.insert(lines, format("const unsigned lx_static_thread_count = %d;", #threads))
-    if result.config.arch and result.config.arch.interrupt_model == "nvic" and has_memory(result.config) then
+    local model = result.config.arch and result.config.arch.interrupt_model
+    if has_memory(result.config) and model == "nvic" then
         _nvic_vectors(lines, result.config)
+    elseif has_memory(result.config) and model == "pfic" then
+        _pfic_vectors(lines, result.config)
     end
     return table.concat(lines, "\n") .. "\n"
 end
