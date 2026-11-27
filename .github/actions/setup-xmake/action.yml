@@ -1,0 +1,24 @@
+name: Set up xmake
+description: Installs the pinned xmake bundle and the yaml addon, both cached.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.local/bin/xmake
+          ~/.xmake/addons
+          ~/.xmake/repositories
+        key: xmake-v3.1.2-${{ runner.os }}-${{ hashFiles('xmake-addons.lock') }}
+    - shell: bash
+      run: |
+        set -euo pipefail
+        if [ ! -x ~/.local/bin/xmake ]; then
+          mkdir -p ~/.local/bin
+          curl -fsSL -o ~/.local/bin/xmake \
+            https://github.com/xmake-io/xmake/releases/download/v3.1.2/xmake-bundle-v3.1.2.linux.x86_64
+          chmod +x ~/.local/bin/xmake
+        fi
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        ~/.local/bin/xmake --version | head -1
+        [ -d ~/.xmake/addons/yaml/v1.0.0 ] || ~/.local/bin/xmake addon --install -y "yaml 1.0.0"

@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: xmake test (host + Cortex-M QEMU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-xmake
+      - uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+          version: 1
+      - name: Configure
+        # Turn the QEMU tests on explicitly so a missing tool fails the job
+        # instead of skipping them.
+        run: xmake f -y -c --cortex_m_qemu=y
+      - name: xmake test
+        run: |
+          set -o pipefail
+          xmake test 2>&1 | tee /tmp/test.log
+          qemu=$(grep -cE '/qemu .*passed' /tmp/test.log || true)
+          echo "QEMU tests passed: $qemu"
+          [ "$qemu" -ge 4 ]
+
+  host-variants:
+    name: Host tests (PI chain, ASan+UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-xmake
+      - name: PI chain
+        # The host tests are in the tests group and ignore --lxos-set, so
+        # turn the option on in their app layer. It already enables every
+        # component (sem, mutex, queue, event, timer).
+        run: |
+          sed -i 's/^  tick_hz: 1000$/&\n  mutex_pi_chain: true/' tests/kernel/lxos.yaml
+          grep -q '^components: \[sem, mutex, queue, event, timer\]$' tests/kernel/lxos.yaml
+          xmake f -y -c --cortex_m_qemu=n -o build-pi
+          xmake build -g tests
+          grep -rq 'define LXOS_KERNEL_MUTEX_PI_CHAIN  *1' build-pi/.gens/lxos_api
+          xmake test
+          git checkout tests/kernel/lxos.yaml
+      - name: ASan + UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          xmake f -y -c -m debug --cortex_m_qemu=n -o build-san \
+            --policies=build.sanitizer.address,build.sanitizer.undefined
+          xmake build -g tests
+          xmake test
+
+  rv32ec-size:
+    name: Kernel size (rv32ec, -Os -Werror)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-xmake
+      - uses: awalsh128/cache-apt-pkgs-action@v1
+        with:
+          packages: gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf
+          version: 1
+      - name: Generate lxos_config.h
+        run: |
+          xmake f -y -c --cortex_m_qemu=n
+          xmake build lxos_api
+      - name: Compile kernel/src
+        # The kernel with the host tests' configuration and the host port
+        # header, which only defines LX_PORT_STACK_ALIGN and LX_ISR.
+        run: |
+          cfg=$(dirname "$(find build/.gens/lxos_api -name lxos_config.h | head -1)")
+          mkdir -p build/rv32ec
+          for f in kernel/src/*.c; do
+            riscv64-unknown-elf-gcc -march=rv32ec -mabi=ilp32e -Os -std=c11 \
+              -Wall -Wextra -Werror -ffreestanding -ffunction-sections -fdata-sections \
+              --specs=picolibc.specs -Ikernel/include -Iarch/host -I"$cfg" \
+              -c "$f" -o "build/rv32ec/$(basename "$f" .c).o"
+          done
+          riscv64-unknown-elf-size -t build/rv32ec/*.o | tee build/rv32ec/size.txt
+          {
+            echo '### Kernel size, rv32ec -Os'
+            echo '```'
+            cat build/rv32ec/size.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
