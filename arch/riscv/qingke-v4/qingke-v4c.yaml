@@ -1,0 +1,14 @@
+# arch layer: QingKe V4B and V4C, no FPU (CH32V203, CH32V208, CH32X035).
+# Keys: arch/schema.yaml. hpe is left unset: it then follows the compiler.
+arch:
+  name: qingke-v4c
+  isa: rv32imac
+  cflags: [-march=rv32imac_zicsr, -mabi=ilp32]     # WCH GCC: -march=rv32imac_xw
+  port: arch/riscv/qingke-v4
+  interrupt_model: pfic
+  context_switch: swi
+  handlers:
+    reset: Reset_Handler
+    switch: SW_Handler
+    tick: SysTick_Handler
+  irq_lock_prio: 4       # LXOS_ARCH_IRQ_LOCK_PRIO, 1..7: PFIC_ITHRESDR = 4 << 5

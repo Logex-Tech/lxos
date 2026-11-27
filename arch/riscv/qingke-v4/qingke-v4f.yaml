@@ -1,0 +1,15 @@
+# arch layer: QingKe V4F (CH32V303, CH32V305, CH32V307). Keys: arch/schema.yaml.
+# hpe is left unset: it then follows the compiler (on with WCH GCC, off with
+# a standard RISC-V GCC). Set it only to force HPE off.
+arch:
+  name: qingke-v4f
+  isa: rv32imafc
+  cflags: [-march=rv32imafc_zicsr, -mabi=ilp32f]   # WCH GCC: -march=rv32imafc_xw
+  port: arch/riscv/qingke-v4
+  interrupt_model: pfic
+  context_switch: swi
+  handlers:
+    reset: Reset_Handler
+    switch: SW_Handler
+    tick: SysTick_Handler
+  irq_lock_prio: 4       # LXOS_ARCH_IRQ_LOCK_PRIO, 1..7: PFIC_ITHRESDR = 4 << 5

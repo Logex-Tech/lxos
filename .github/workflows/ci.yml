@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   test:
-    name: xmake test (host + Cortex-M QEMU)
+    name: xmake test (host + Cortex-M and QingKe V4 QEMU)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -23,18 +23,18 @@ jobs:
       - uses: ./.github/actions/setup-xmake
       - uses: ./.github/actions/apt-install
         with:
-          packages: gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+          packages: gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf qemu-system-misc
       - name: Configure
         # Turn the QEMU tests on explicitly so a missing tool fails the job
         # instead of skipping them.
-        run: xmake f -y -c --cortex_m_qemu=y
+        run: xmake f -y -c --cortex_m_qemu=y --qingke_qemu=y
       - name: xmake test
         run: |
           set -o pipefail
           xmake test 2>&1 | tee /tmp/test.log
           qemu=$(grep -cE '/qemu .*passed' /tmp/test.log || true)
           echo "QEMU tests passed: $qemu"
-          [ "$qemu" -ge 4 ]
+          [ "$qemu" -ge 6 ]
 
   host-variants:
     name: Host tests (PI chain, ASan+UBSan)

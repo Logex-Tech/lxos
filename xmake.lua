@@ -63,6 +63,7 @@ for _, file in ipairs(os.files("tests/kernel/test_*.c")) do
 end
 
 includes("arch/arm/cortex-m/xmake.lua")
+includes("arch/riscv/qingke-v4/xmake.lua")
 
 -- Configuration system tests: merging, validation messages and generated files.
 target("test_config")

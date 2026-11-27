@@ -1,0 +1,25 @@
+# App layer of the QingKe V4 board test on CH32X035 (V4C, no FPU, two
+# nesting levels): 62K flash, 20K RAM. The clock after reset is assumed to
+# be 8 MHz; tick timing is not checked against real time. No UART output:
+# read test_result with the debugger.
+arch:
+  systick_clock_hz: 8000000
+soc:
+  memory:
+    - {name: FLASH, origin: 0x00000000, length: 0xF800, access: rx}
+    - {name: RAM, origin: 0x20000000, length: 0x5000}
+  # port_test.c raises these to check the threshold and nested interrupts.
+  irqs:
+    - {name: TEST_HI, irq: 16, handler: irq_hi_handler}
+    - {name: TEST_LO, irq: 17, handler: irq_lo_handler}
+    - {name: TEST_MID, irq: 18, handler: irq_mid_handler}
+kernel:
+  tick_hz: 1000
+  timeslice_ms: 10
+components: [sem, timer]
+threads:
+  - {name: ctl, entry: ctl_entry, priority: 2, stack_size: 1024}
+  - {name: w0, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w1, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w2, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w3, entry: worker_entry, priority: 3, stack_size: 1024}

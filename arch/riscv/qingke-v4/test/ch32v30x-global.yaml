@@ -1,0 +1,26 @@
+# ch32v30x.yaml with the global-lock option and HPE off, built with a
+# standard RISC-V GCC: interrupts do not nest and handlers save registers in
+# software.
+arch:
+  systick_clock_hz: 8000000
+  irq_lock_global: true
+  hpe: false
+soc:
+  memory:
+    - {name: FLASH, origin: 0x00000000, length: 0x20000, access: rx}
+    - {name: RAM, origin: 0x20000000, length: 0x8000}
+  # port_test.c raises these to check the threshold and nested interrupts.
+  irqs:
+    - {name: TEST_HI, irq: 16, handler: irq_hi_handler}
+    - {name: TEST_LO, irq: 17, handler: irq_lo_handler}
+    - {name: TEST_MID, irq: 18, handler: irq_mid_handler}
+kernel:
+  tick_hz: 1000
+  timeslice_ms: 10
+components: [sem, timer]
+threads:
+  - {name: ctl, entry: ctl_entry, priority: 2, stack_size: 1024}
+  - {name: w0, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w1, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w2, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w3, entry: worker_entry, priority: 3, stack_size: 1024}

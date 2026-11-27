@@ -1,0 +1,24 @@
+# App layer of the QingKe V4 port test on QEMU virt (LX_PORT_QEMU_VIRT): the
+# CLINT replaces the PFIC and SysTick, so the lock is global and HPE is off.
+# The generated PFIC table is linked but unused; test/virt_vectors.S is the
+# vector table.
+arch:
+  systick_clock_hz: 10000000   # CLINT mtime
+  irq_lock_global: true
+  hpe: false
+  handlers:
+    tick: lx_port_virt_timer
+soc:
+  memory:
+    - {name: FLASH, origin: 0x80000000, length: 0x80000, access: rx}
+    - {name: RAM, origin: 0x80080000, length: 0x80000}
+kernel:
+  tick_hz: 1000
+  timeslice_ms: 10
+components: [sem, timer]
+threads:
+  - {name: ctl, entry: ctl_entry, priority: 2, stack_size: 1024}
+  - {name: w0, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w1, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w2, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w3, entry: worker_entry, priority: 3, stack_size: 1024}

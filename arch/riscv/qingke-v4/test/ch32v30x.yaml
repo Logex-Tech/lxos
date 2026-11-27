@@ -1,0 +1,25 @@
+# App layer of the QingKe V4 board test on CH32V303/305/307 (V4F): the
+# memory map of the smallest of them (CH32V303CB: 128K flash, 32K RAM), so
+# one image runs on all. HCLK after reset is HSI at 8 MHz; the test does not
+# change the clock. HPE follows the compiler.
+arch:
+  systick_clock_hz: 8000000
+soc:
+  memory:
+    - {name: FLASH, origin: 0x00000000, length: 0x20000, access: rx}
+    - {name: RAM, origin: 0x20000000, length: 0x8000}
+  # port_test.c raises these to check the threshold and nested interrupts.
+  irqs:
+    - {name: TEST_HI, irq: 16, handler: irq_hi_handler}
+    - {name: TEST_LO, irq: 17, handler: irq_lo_handler}
+    - {name: TEST_MID, irq: 18, handler: irq_mid_handler}
+kernel:
+  tick_hz: 1000
+  timeslice_ms: 10
+components: [sem, timer]
+threads:
+  - {name: ctl, entry: ctl_entry, priority: 2, stack_size: 1024}
+  - {name: w0, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w1, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w2, entry: worker_entry, priority: 3, stack_size: 1024}
+  - {name: w3, entry: worker_entry, priority: 3, stack_size: 1024}
