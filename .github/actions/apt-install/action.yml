@@ -21,3 +21,6 @@ runs:
           sudo apt-get update -qq
           "${apt[@]}" ${{ inputs.packages }}
         fi
+        # apt leaves a root-only lock and partial/ that the cache cannot read.
+        sudo rm -rf ~/apt-debs/lock ~/apt-debs/partial
+        sudo chown -R "$USER" ~/apt-debs
