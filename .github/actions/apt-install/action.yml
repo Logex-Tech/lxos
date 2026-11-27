@@ -1,0 +1,23 @@
+name: Install apt packages
+description: Installs apt packages from a cached directory of .deb files, downloading them only on a cache miss.
+inputs:
+  packages:
+    description: Space-separated package names.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v5
+      with:
+        path: ~/apt-debs
+        key: apt-${{ runner.os }}-${{ runner.arch }}-${{ inputs.packages }}-v1
+    - shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p ~/apt-debs/partial
+        apt=(sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+          -o Dir::Cache::archives="$HOME/apt-debs")
+        if ! "${apt[@]}" --no-download ${{ inputs.packages }}; then
+          sudo apt-get update -qq
+          "${apt[@]}" ${{ inputs.packages }}
+        fi

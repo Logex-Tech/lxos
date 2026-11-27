@@ -19,12 +19,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-xmake
-      - uses: awalsh128/cache-apt-pkgs-action@v1
+      - uses: ./.github/actions/apt-install
         with:
           packages: gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
-          version: 1
       - name: Configure
         # Turn the QEMU tests on explicitly so a missing tool fails the job
         # instead of skipping them.
@@ -42,7 +41,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-xmake
       - name: PI chain
         # The host tests are in the tests group and ignore --lxos-set, so
@@ -71,12 +70,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-xmake
-      - uses: awalsh128/cache-apt-pkgs-action@v1
+      - uses: ./.github/actions/apt-install
         with:
           packages: gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf
-          version: 1
       - name: Generate lxos_config.h
         run: |
           xmake f -y -c --cortex_m_qemu=n

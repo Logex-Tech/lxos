@@ -3,7 +3,7 @@ description: Installs the pinned xmake bundle and the yaml addon, both cached.
 runs:
   using: composite
   steps:
-    - uses: actions/cache@v4
+    - uses: actions/cache@v5
       with:
         path: |
           ~/.local/bin/xmake
