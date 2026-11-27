@@ -16,6 +16,8 @@ xmake lxos show kernel.tick_hz                     # 最终值和设置它的文
 
 目标再加 `set_values("lxos.link", true)` 时，规则把生成的 `lxos_gen.c` 加入编译，并在有 `lxos.ld` 时加上 `-L<arch.port> -T<lxos.ld>`。自带链接脚本和向量表的目标（例如 Cortex-M 移植测试）不设这个值。
 
+`--board`、`--lxos-overlay` 和 `--lxos-set` 只作用于应用目标。`tests` 组中的目标（host 单元测试的 `lxos_api` 和 Cortex-M 移植测试）只用自己的固定层，不受这三个选项影响，所以一次构建的覆盖不会让测试失败。`xmake lxos show` 默认选唯一的应用目标；查看测试目标时写 `xmake lxos -t <target> show <key>`（选项要写在 `show` 前面）。
+
 `--lxos-set` 的值按 YAML 解析，例如 `components=[sem, timer]`。逗号只在后面跟着 `key=` 时才分隔两项。
 
 ## 层

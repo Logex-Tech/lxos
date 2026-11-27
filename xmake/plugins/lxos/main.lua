@@ -14,7 +14,7 @@ function _target()
     end
     local found = {}
     for _, target in pairs(project.targets()) do
-        if target:values("lxos.app") then
+        if target:values("lxos.app") and not pipeline.is_test(target) then
             table.insert(found, target)
         end
     end
@@ -24,7 +24,8 @@ function _target()
         for _, target in ipairs(found) do
             table.insert(names, target:name())
         end
-        raise("pick a target with -t: %s", #names > 0 and table.concat(names, ", ") or "no target sets lxos.app")
+        raise("pick a target with -t: %s", #names > 0 and table.concat(names, ", ") or
+            "no app target sets lxos.app (test targets need -t and ignore --lxos-set and --lxos-overlay)")
     end
     return found[1]
 end

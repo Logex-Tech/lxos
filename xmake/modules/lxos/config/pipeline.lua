@@ -105,9 +105,19 @@ function _set_doc(config, segments, i, value, item)
     return {[key] = _set_doc(node, segments, i + 1, value)}
 end
 
+-- True for targets in the "tests" group. They build against their own fixed
+-- layers, so --board, --lxos-overlay and --lxos-set do not reach them.
+function is_test(target)
+    return target:get("group") == "tests"
+end
+
 -- Returns the options of a target: rootdir, board, app, overlays and sets.
+-- The command-line layers apply only to app targets, not to test targets.
 function options(target)
     import("core.project.config")
+    if is_test(target) then
+        return {rootdir = os.projectdir(), app = target:values("lxos.app"), arch = target:values("lxos.arch")}
+    end
     return {
         rootdir = os.projectdir(),
         board = config.get("board"),

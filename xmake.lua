@@ -30,9 +30,11 @@ end
 
 -- Kernel API headers and the generated lxos_config.h and lxos_gen.c. On the
 -- host the app layer is the unit tests' tests/kernel/lxos.yaml and the port
--- is arch/host.
+-- is arch/host. Being in the tests group, it ignores --board, --lxos-overlay
+-- and --lxos-set, which apply only to app targets.
 target("lxos_api")
 	set_kind("phony")
+	set_group("tests")
 	add_rules("lxos.config")
 	set_values("lxos.app", "tests/kernel/lxos.yaml")
 	add_includedirs("kernel/include", {public = true})
