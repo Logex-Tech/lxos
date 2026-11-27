@@ -25,17 +25,17 @@
 
 | 宏 | 默认值 | 含义 |
 | --- | --- | --- |
-| `LXOS_ARCH_SYSTICK_CLOCK_HZ` | 无，必须给出 | SysTick 输入时钟，来自 board 层的时钟树。 |
+| `LXOS_ARCH_SYSTICK_CLOCK_HZ` | 无，必须给出 | SysTick 输入时钟，来自 board 层的时钟树。时钟除以 `LXOS_KERNEL_TICK_HZ` 必须在 1 到 2^24 之间，否则编译报错（例如 216 MHz 时 tick 不能低于 13 Hz）。 |
 | `LXOS_ARCH_NVIC_PRIO_BITS` | 4 | NVIC 实现的优先级位数（STM32 为 4），来自 soc 层。 |
 | `LXOS_ARCH_IRQ_LOCK_PRIO` | 4 | 内核临界区屏蔽的最高中断优先级（1 到 2^bits - 1）。 |
 | `LXOS_ARCH_IRQ_LOCK_GLOBAL` | 未实现 | 以后的选项：ARMv7-M 上也用 `PRIMASK`。 |
 
 ## 测试
 
-`xmake test` 在 QEMU 上运行 `test_port_cortex_{m0,m3,m4f,m7}`（`microbit`、`mps2-an385`、`mps2-an386`、`mps2-an500`），需要 `arm-none-eabi-gcc` 和 `qemu-system-arm`。`xmake f` 检查这两个程序（`cortex_m_qemu` 选项），缺少任何一个时不创建这 4 个目标，`xmake test` 只运行 host 测试。每个测试把移植和 `kernel/src` 一起编译，配置来自 `cortex-*.yaml` 和 `test/<machine>.yaml` 生成的 `lxos_config.h` 与 `lxos_gen.c`（线程表）。`test/port_test.c` 检查
+`xmake test` 在 QEMU 上运行 `test_port_cortex_{m0,m3,m4f,m7}`（`microbit`、`mps2-an385`、`mps2-an386`、`mps2-an500`），需要 `arm-none-eabi-gcc` 和 `qemu-system-arm`。`xmake f` 检查这两个程序（`cortex_m_qemu` 选项），缺少任何一个时不创建这 4 个目标，`xmake test` 只运行 host 测试。每个测试把移植和 `kernel/src` 一起编译，并用 `lxos.link` 编译生成的 `lxos_gen.c`（线程表和向量表）、链接生成的 `lxos.ld`。这些文件来自 `cortex-*.yaml` 和 `test/<machine>.yaml`（SysTick 时钟、`soc.memory`、测试用的 `soc.irqs`、内核选项和线程）。`test/port_test.c` 定义 `HardFault_Handler` 等 CMSIS 名字，覆盖向量表中的弱别名。它检查
 
-- 临界区嵌套、屏蔽 SysTick 和 PendSV，以及阈值以上的中断仍然运行（`ctl` 线程，优先级 2）；
-- 四个同优先级的 worker 按 10 tick 时间片轮转，同时 `ctl` 每 3 tick 被软件定时器回调中的 `lx_isr_sem_give` 唤醒、抢占它们；被抢占时 `r0-r12`、`lr`、`s0-s31` 保持不变（`test/regcheck.S`），FPU 线程和非 FPU 线程混合运行；
-- 定时器唤醒次数与经过的 tick 一致，worker 入口返回后线程正常退出。
+- 临界区嵌套、屏蔽 SysTick 和 PendSV，以及阈值以上的中断仍然运行（`ctl` 线程，优先级 2；中断是 `mps2.yaml` 中的 `TEST_HI`、`TEST_LO`）；
+- 四个同优先级的 worker 共享 CPU：`kernel.timeslice_ms` 不为 0 时靠时间片轮转，为 0 时 worker 在被抢占后自己 `lx_thread_yield()`；同时 `ctl` 每 3 tick 被软件定时器回调中的 `lx_isr_sem_give` 唤醒、抢占它们。被抢占时 `r0-r12`、`lr`、`s0-s31` 保持不变（`test/regcheck.S`），FPU 线程和非 FPU 线程混合运行；
+- 定时器唤醒次数与经过的 tick 一致，每个 worker 至少被抢占 5 次，worker 入口返回后线程正常退出。
 
-结果通过 semihosting 输出，退出码 0 表示通过。向量表暂时写在 `test/port_test.c` 中，生成器输出向量表后改用生成的版本。
+结果通过 semihosting 输出，退出码 0 表示通过。

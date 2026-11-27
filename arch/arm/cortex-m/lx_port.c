@@ -18,6 +18,14 @@
 #error "lxos_config.h must define LXOS_ARCH_SYSTICK_CLOCK_HZ for the Cortex-M port"
 #endif
 
+/* SysTick counts down a 24-bit reload value, so the tick period must be
+ * 1 to 2^24 input clocks. */
+#if LXOS_ARCH_SYSTICK_CLOCK_HZ / LXOS_KERNEL_TICK_HZ < 1
+#error "kernel.tick_hz is above arch.systick_clock_hz"
+#elif LXOS_ARCH_SYSTICK_CLOCK_HZ / LXOS_KERNEL_TICK_HZ - 1 > 0xFFFFFF
+#error "kernel.tick_hz is too low for arch.systick_clock_hz: the SysTick reload value exceeds 24 bits"
+#endif
+
 #define REG32(addr) (*(volatile uint32_t *)(addr))
 
 #define SCB_ICSR  REG32(0xE000ED04u)
@@ -124,6 +132,7 @@ bool lx_port_in_isr(void)
 	return ipsr != 0;
 }
 
+/* The kernel passes LXOS_KERNEL_TICK_HZ, which the checks above cover. */
 void lx_port_tick_init(uint32_t hz)
 {
 	SYST_CSR = 0;

@@ -1,16 +1,15 @@
 /* QEMU test of the Cortex-M port running the real kernel.
  *
- * The threads come from the app layer (test/<machine>.yaml) through the
- * generated lxos_gen.c. ctl (priority 2) first checks the critical section,
+ * The threads, the vector table, and lxos.ld come from the app layer
+ * (test/<machine>.yaml) through the generator. ctl (priority 2) first checks the critical section,
  * the deferred switch, and in_isr; then it starts a periodic software timer
  * whose callback gives a semaphore, and wakes on it every TIMER_PERIOD ticks
- * while four round-robin workers (priority 3) check that every register
+ * while four workers (priority 3), which share the CPU by round robin or, when
+ * kernel.timeslice_ms is 0, by yielding, check that every register
  * survives preemption (test/regcheck.S; s0-s31 too on FPU builds). Results go
  * out through semihosting; the exit code is 0 only when every check passed. */
 #include "lxos/lxos.h"
 #include "lxos/port.h"
-
-#include "lxos_gen.c"
 
 #define REG32(addr) (*(volatile uint32_t *)(addr))
 #define SCB_ICSR    REG32(0xE000ED04u)
@@ -18,6 +17,7 @@
 #define NVIC_ISER   REG32(0xE000E100u)
 #define NVIC_ISPR   REG32(0xE000E200u)
 #define NVIC_IPR(n) (*(volatile uint8_t *)(0xE000E400u + (n)))
+#define NVIC_BIT(n) (1u << (n))
 
 #define ICSR_PENDSVSET (1u << 28)
 #define ICSR_PENDSTSET (1u << 26)
@@ -35,7 +35,7 @@ struct worker {
 	bool fp;
 	lx_tick_t first;    /* Tick of the first check. */
 	uint32_t calls;     /* Checks done. */
-	uint32_t preempted; /* Gaps of more than one tick between checks. */
+	uint32_t preempted; /* Checks during which ctl ran. */
 };
 
 static struct worker workers[NWORKERS] = {
@@ -47,6 +47,7 @@ static struct worker workers[NWORKERS] = {
 static struct lx_sem timer_sem, done_sem;
 static struct lx_timer timer;
 static volatile lx_tick_t end_tick;
+static volatile uint32_t ctl_wakeups;
 static volatile uint32_t irq_hi, irq_lo;
 
 /* Semihosting. */
@@ -168,16 +169,19 @@ void irq_lo_handler(void)
 	irq_lo++;
 }
 
-/* IRQ 0 is above the kernel's threshold and runs inside a critical section;
- * IRQ 1 is at the threshold and waits for the unlock. */
+/* TEST_HI (soc.irqs in mps2.yaml) is above the kernel's threshold and runs
+ * inside a critical section; TEST_LO is at the threshold and waits for the
+ * unlock. */
 static void test_threshold(void)
 {
-	NVIC_IPR(0) = (LXOS_ARCH_IRQ_LOCK_PRIO - 1) << (8 - LXOS_ARCH_NVIC_PRIO_BITS);
-	NVIC_IPR(1) = LXOS_ARCH_IRQ_LOCK_PRIO << (8 - LXOS_ARCH_NVIC_PRIO_BITS);
-	NVIC_ISER = 3;
+	const uint32_t both = NVIC_BIT(LXOS_IRQ_TEST_HI) | NVIC_BIT(LXOS_IRQ_TEST_LO);
+
+	NVIC_IPR(LXOS_IRQ_TEST_HI) = (LXOS_ARCH_IRQ_LOCK_PRIO - 1) << (8 - LXOS_ARCH_NVIC_PRIO_BITS);
+	NVIC_IPR(LXOS_IRQ_TEST_LO) = LXOS_ARCH_IRQ_LOCK_PRIO << (8 - LXOS_ARCH_NVIC_PRIO_BITS);
+	NVIC_ISER = both;
 
 	lx_irq_state_t s = lx_port_irq_lock();
-	NVIC_ISPR = 3;
+	NVIC_ISPR = both;
 	__asm volatile("dsb\n"
 		       "isb" ::: "memory");
 	CHECK(irq_hi == 1, irq_hi);
@@ -227,6 +231,7 @@ void ctl_entry(void *arg)
 		lx_err_t r = lx_sem_take(&timer_sem, 10 * TIMER_PERIOD);
 		CHECK(r == LX_OK, r);
 		wakeups++;
+		ctl_wakeups++;
 		while (lx_sem_take(&done_sem, LX_NO_WAIT) == LX_OK)
 			done++;
 	}
@@ -252,7 +257,7 @@ void ctl_entry(void *arg)
 		put(", preempted ");
 		put_hex(w->preempted);
 		put("\n");
-		/* Round robin starts every worker within a few slices. */
+		/* Round robin or yielding starts every worker early. */
 		CHECK(w->calls > 0 && lx_tick_before(w->first, start + RUN_TICKS / 4), w->first - start);
 		CHECK(w->preempted >= 5, w->preempted);
 	}
@@ -268,9 +273,8 @@ void worker_entry(void *arg)
 	struct worker *w = &workers[name[1] - '0'];
 
 	w->first = lx_tick_get();
-	lx_tick_t last = w->first;
 	while (lx_tick_before(lx_tick_get(), end_tick)) {
-		uint32_t r;
+		uint32_t seen = ctl_wakeups, r;
 #if defined(__ARM_FP)
 		r = w->fp ? spin_check_fp(w->seed, 200) : spin_check_int(w->seed, 200);
 #else
@@ -278,10 +282,14 @@ void worker_entry(void *arg)
 #endif
 		CHECK(r == 0, r);
 		w->calls++;
-		lx_tick_t now = lx_tick_get();
-		if (now - last > 1)
+		if (ctl_wakeups != seen) {
 			w->preempted++;
-		last = now;
+#if LXOS_KERNEL_TIMESLICE_MS == 0
+			/* Without round robin the workers take turns themselves,
+			 * so that ctl preempts each of them in turn. */
+			lx_thread_yield();
+#endif
+		}
 	}
 	lx_sem_give(&done_sem);
 }
@@ -293,14 +301,10 @@ int main(void)
 	lx_kernel_start();
 }
 
-/* Vector table. */
+/* Faults. The generated vector table points every system exception the port
+ * does not handle at a weak alias; these definitions replace them. */
 
-extern uint32_t __lx_main_stack_top[];
-void Reset_Handler(void);
-void PendSV_Handler(void);
-void SysTick_Handler(void);
-
-static void fault_handler(void)
+static __attribute__((noreturn)) void fault(void)
 {
 	uint32_t ipsr;
 
@@ -311,22 +315,10 @@ static void fault_handler(void)
 	finish(false);
 }
 
-__attribute__((section(".vectors"), used)) static void (*const vectors[])(void) = {
-	(void (*)(void))__lx_main_stack_top,
-	Reset_Handler,
-	fault_handler, /* NMI */
-	fault_handler, /* HardFault */
-	fault_handler, /* MemManage */
-	fault_handler, /* BusFault */
-	fault_handler, /* UsageFault */
-	0, 0, 0, 0,
-	fault_handler, /* SVCall */
-	fault_handler, /* DebugMonitor */
-	0,
-	PendSV_Handler,
-	SysTick_Handler,
-#if LX_PORT_ARMV7M
-	irq_hi_handler,
-	irq_lo_handler,
-#endif
-};
+void NMI_Handler(void) { fault(); }
+void HardFault_Handler(void) { fault(); }
+void MemManage_Handler(void) { fault(); }
+void BusFault_Handler(void) { fault(); }
+void UsageFault_Handler(void) { fault(); }
+void SVC_Handler(void) { fault(); }
+void DebugMon_Handler(void) { fault(); }

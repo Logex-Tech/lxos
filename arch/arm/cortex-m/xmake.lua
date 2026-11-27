@@ -13,17 +13,18 @@ option("cortex_m_qemu")
 	end)
 option_end()
 
--- Each test builds against lxos_config.h and lxos_gen.c generated from its
--- arch layer and the app layer of its QEMU machine (test/<machine>.yaml: the
--- SysTick clock, kernel options and the test threads).
+-- Each test builds against lxos_config.h, lxos_gen.c and lxos.ld generated
+-- from its arch layer and the app layer of its QEMU machine
+-- (test/<machine>.yaml: the SysTick clock, memory map, test IRQs, kernel
+-- options and the test threads).
 local cores = {
-	{name = "m0", machine = "microbit", ld = "microbit", arch = "cortex-m0plus",
+	{name = "m0", machine = "microbit", app = "microbit", arch = "cortex-m0plus",
 	 flags = {"-mcpu=cortex-m0"}},
-	{name = "m3", machine = "mps2-an385", ld = "mps2", arch = "cortex-m3",
+	{name = "m3", machine = "mps2-an385", app = "mps2", arch = "cortex-m3",
 	 flags = {"-mcpu=cortex-m3"}},
-	{name = "m4f", machine = "mps2-an386", ld = "mps2", arch = "cortex-m4f",
+	{name = "m4f", machine = "mps2-an386", app = "mps2", arch = "cortex-m4f",
 	 flags = {"-mcpu=cortex-m4", "-mfloat-abi=hard", "-mfpu=fpv4-sp-d16"}},
-	{name = "m7", machine = "mps2-an500", ld = "mps2", arch = "cortex-m7",
+	{name = "m7", machine = "mps2-an500", app = "mps2", arch = "cortex-m7",
 	 flags = {"-mcpu=cortex-m7", "-mfloat-abi=hard", "-mfpu=fpv5-d16"}},
 }
 
@@ -42,14 +43,14 @@ for _, core in ipairs(cores) do
 		set_symbols("debug")
 		add_rules("lxos.config")
 		set_values("lxos.arch", "arm/cortex-m/" .. core.arch)
-		set_values("lxos.app", path.join(os.scriptdir(), "test", core.ld .. ".yaml"))
+		set_values("lxos.app", path.join(os.scriptdir(), "test", core.app .. ".yaml"))
+		set_values("lxos.link", true)
 		add_includedirs("$(projectdir)/kernel/include", os.scriptdir())
 		add_files("lx_port.c", "lx_startup.c", "test/port_test.c", "test/regcheck.S",
 			"$(projectdir)/kernel/src/*.c")
 		add_cflags("-mthumb", "-ffreestanding", core.flags, {force = true})
 		add_asflags("-mthumb", core.flags, {force = true})
-		add_ldflags("-mthumb", core.flags, "-nostartfiles", "-Wl,--gc-sections",
-			"-L" .. os.scriptdir(), "-T" .. path.join(os.scriptdir(), "test", core.ld .. ".ld"), {force = true})
+		add_ldflags("-mthumb", core.flags, "-nostartfiles", "-Wl,--gc-sections", {force = true})
 		add_tests("qemu")
 		on_test(function (target, opt)
 			local ok = os.execv("qemu-system-arm", {"-M", core.machine, "-nographic", "-monitor", "none",
