@@ -373,6 +373,37 @@ static void case_two_mutexes(void)
 	CHECK(lx_thread_self()->held == NULL);
 }
 
+/* The same chain as case_one_level, but H starts below everyone and is
+ * raised with lx_thread_set_prio() while it waits for m2. */
+static void case_raise_waiter(void)
+{
+	lx_mutex_init(&m1);
+	lx_mutex_init(&m2);
+	log_reset();
+	spawn(0, holder, "l", 20);
+	lx_thread_sleep(1);
+	spawn(1, chain_mid, NULL, 15);
+	lx_thread_sleep(1);
+	spawn(2, high_m2, NULL, 25);
+	lx_thread_sleep(1); /* H blocks on m2 without raising anyone. */
+	CHECK(helpers[2].state == LX_THREAD_BLOCKED);
+	CHECK(helpers[1].prio == 15 && helpers[0].prio == 15);
+	CHECK(lx_thread_set_prio(&helpers[2], 5) == LX_OK);
+	CHECK(helpers[2].prio == 5 && helpers[1].prio == 5);
+	CHECK(helpers[0].prio == (LXOS_KERNEL_MUTEX_PI_CHAIN ? 5 : 15));
+	unpark();
+#if LXOS_KERNEL_MUTEX_PI_CHAIN
+	CHECK(strcmp(log_buf, "lmh") == 0);
+#else
+	CHECK(strcmp(log_buf, "l") == 0);
+#endif
+	lx_thread_sleep(1);
+	CHECK(strcmp(log_buf, "lmhL") == 0);
+	CHECK(helpers[0].state == LX_THREAD_DEAD && helpers[1].state == LX_THREAD_DEAD &&
+	      helpers[2].state == LX_THREAD_DEAD);
+	CHECK(m1.owner == NULL && m2.owner == NULL);
+}
+
 /* Unlocking in acquisition order takes a mutex from the middle of the held
  * list; the one still held keeps its raise and can still be released. */
 static void case_unlock_out_of_order(void)
@@ -448,6 +479,7 @@ static void main_thread(void *arg)
 	case_two_mutexes();
 	case_unlock_out_of_order();
 	case_one_level();
+	case_raise_waiter();
 	case_cycle();
 	printf("test_mutex: %d failure(s)\n", failures);
 	exit(failures != 0);

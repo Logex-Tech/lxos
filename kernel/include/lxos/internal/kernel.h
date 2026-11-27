@@ -123,6 +123,10 @@ static inline struct lx_thread *lx_wait_first(struct lx_list *q)
 /* The priority t should run at: its base priority, raised to the top waiter
  * of each mutex it holds. */
 lx_prio_t lx_mutex_prio(struct lx_thread *t);
+/* Called after t's priority changed. When t is blocked on a mutex, raises
+ * its owner to t's priority, along the chain of owners with
+ * LXOS_KERNEL_MUTEX_PI_CHAIN. Never lowers anyone. */
+void lx_mutex_waiter_raised(struct lx_thread *t);
 /* Releases every mutex t holds, each to its top waiter. lx_thread_delete()
  * calls it after marking t DEAD. */
 void lx_mutex_release_all(struct lx_thread *t);

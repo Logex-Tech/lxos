@@ -5,7 +5,9 @@
  * own priority. When the owner releases a mutex, it drops to the highest of
  * its base priority and the top waiter of each mutex it still holds, and the
  * mutex goes straight to the highest-priority waiter. A waiter that times out
- * leaves the owner raised until its next release.
+ * leaves the owner raised until its next release. lx_thread_set_prio() on a
+ * blocked waiter passes a raise on to the owner the same way; lowering a
+ * waiter, like a timeout, leaves the owner raised until its next release.
  *
  * By default inheritance goes one level: an owner that is itself blocked on
  * another mutex does not pass the priority on. With LXOS_KERNEL_MUTEX_PI_CHAIN
@@ -22,21 +24,40 @@
  * which tells the chain walk the thread waits on a mutex. */
 _Static_assert(offsetof(struct lx_mutex, waiters) == 0, "waiters must be first");
 
+/* The mutex t is blocked on, or NULL when it waits on something else. */
+static struct lx_mutex *lx_mutex_waited(const struct lx_thread *t)
+{
+	if (t->state != LX_THREAD_BLOCKED || !t->wait_obj ||
+	    (uintptr_t)t->wait_obj != t->wait_data)
+		return NULL;
+	return (struct lx_mutex *)t->wait_data;
+}
+
 static void lx_mutex_raise(struct lx_thread *owner, lx_prio_t prio)
 {
 #if LXOS_KERNEL_MUTEX_PI_CHAIN
+	struct lx_mutex *m;
+
 	/* Stops at a thread already at prio or higher, so a deadlock cycle ends. */
 	while (prio < owner->prio) {
 		lx_sched_set_prio(owner, prio);
-		if (owner->state != LX_THREAD_BLOCKED || !owner->wait_obj ||
-		    (uintptr_t)owner->wait_obj != owner->wait_data)
+		m = lx_mutex_waited(owner);
+		if (!m)
 			break;
-		owner = ((struct lx_mutex *)owner->wait_data)->owner;
+		owner = m->owner;
 	}
 #else
 	if (prio < owner->prio)
 		lx_sched_set_prio(owner, prio);
 #endif
+}
+
+void lx_mutex_waiter_raised(struct lx_thread *t)
+{
+	struct lx_mutex *m = lx_mutex_waited(t);
+
+	if (m)
+		lx_mutex_raise(m->owner, t->prio);
 }
 
 lx_prio_t lx_mutex_prio(struct lx_thread *t)

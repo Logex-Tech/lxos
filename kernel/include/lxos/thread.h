@@ -56,7 +56,8 @@ void lx_thread_sleep(lx_tick_t ticks);
 struct lx_thread *lx_thread_self(void);
 
 /* Changes the base priority. The thread still runs at least at the priority
- * of the top waiter of each mutex it holds. */
+ * of the top waiter of each mutex it holds. Raising a thread that waits for
+ * a mutex raises the mutex's owner too. */
 lx_err_t lx_thread_set_prio(struct lx_thread *t, lx_prio_t prio);
 
 /* While the scheduler is locked the calling thread keeps the CPU; interrupts

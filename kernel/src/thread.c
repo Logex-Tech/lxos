@@ -154,6 +154,9 @@ lx_err_t lx_thread_set_prio(struct lx_thread *t, lx_prio_t prio)
 		prio = lx_mutex_prio(t); /* Keep the raise from mutexes it holds. */
 #endif
 		lx_sched_set_prio(t, prio);
+#if LXOS_COMPONENT_MUTEX
+		lx_mutex_waiter_raised(t); /* A raised waiter raises the owner. */
+#endif
 	}
 	lx_port_irq_unlock(irq);
 	return err;
