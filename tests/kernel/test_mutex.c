@@ -373,6 +373,25 @@ static void case_two_mutexes(void)
 	CHECK(lx_thread_self()->held == NULL);
 }
 
+/* Unlocking in acquisition order takes a mutex from the middle of the held
+ * list; the one still held keeps its raise and can still be released. */
+static void case_unlock_out_of_order(void)
+{
+	lx_mutex_init(&m1);
+	lx_mutex_init(&m2);
+	log_reset();
+	CHECK(lx_mutex_lock(&m1, LX_WAIT_FOREVER) == LX_OK);
+	CHECK(lx_mutex_lock(&m2, LX_WAIT_FOREVER) == LX_OK);
+	spawn(0, high_m2, NULL, 4); /* Waits for m2. */
+	CHECK(lx_mutex_unlock(&m1) == LX_OK);
+	CHECK(m1.owner == NULL && m2.owner == lx_thread_self());
+	CHECK(lx_thread_self()->prio == 4);
+	CHECK(lx_mutex_unlock(&m2) == LX_OK);
+	CHECK(strcmp(log_buf, "h") == 0);
+	CHECK(lx_thread_self()->prio == MAIN_PRIO);
+	CHECK(lx_thread_self()->held == NULL);
+}
+
 /* A deadlock cycle must not hang the chain walk: A holds m1 and wants m2,
  * B holds m2 and wants m1, then H wants m1 and raises A, which the chain
  * passes on to B and stops at A. */
@@ -427,6 +446,7 @@ static void main_thread(void *arg)
 	case_dead_owner();
 	case_reused_tcb();
 	case_two_mutexes();
+	case_unlock_out_of_order();
 	case_one_level();
 	case_cycle();
 	printf("test_mutex: %d failure(s)\n", failures);

@@ -357,5 +357,17 @@ const unsigned lx_static_thread_count = 1;
 
 int main(void)
 {
+	uint8_t m[MSG] = {0};
+
+	/* Before lx_kernel_start() there is no thread to block: sending to a full
+	 * or receiving from an empty queue fails instead of touching the (NULL)
+	 * current thread. */
+	reset_queue();
+	CHECK(lx_queue_recv(&q, m, LX_NO_WAIT) == LX_ERR_AGAIN);
+	CHECK(lx_queue_recv(&q, m, 5) == LX_ERR_STATE);
+	for (unsigned i = 0; i < CAP; i++)
+		CHECK(lx_queue_send(&q, m, LX_NO_WAIT) == LX_OK);
+	CHECK(lx_queue_send(&q, m, LX_NO_WAIT) == LX_ERR_AGAIN);
+	CHECK(lx_queue_send(&q, m, 5) == LX_ERR_STATE);
 	lx_kernel_start();
 }

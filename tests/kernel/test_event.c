@@ -236,5 +236,12 @@ const unsigned lx_static_thread_count = 1;
 
 int main(void)
 {
+	uint32_t flags = 0;
+
+	/* Before lx_kernel_start() there is no thread to block: an unmet wait
+	 * fails instead of touching the (NULL) current thread. */
+	CHECK(lx_event_init(&ev, 0) == LX_OK);
+	CHECK(lx_event_wait(&ev, 1, LX_EVENT_ANY, &flags, LX_NO_WAIT) == LX_ERR_AGAIN);
+	CHECK(lx_event_wait(&ev, 1, LX_EVENT_ANY, &flags, 5) == LX_ERR_STATE);
 	lx_kernel_start();
 }

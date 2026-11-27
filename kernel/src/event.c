@@ -46,7 +46,8 @@ lx_err_t lx_event_wait(struct lx_event *e, uint32_t mask, unsigned opts, uint32_
 	} else {
 		w.mask = mask;
 		w.opts = opts;
-		lx_cur_thread->wait_data = (uintptr_t)&w;
+		if (lx_cur_thread) /* NULL before lx_kernel_start(); lx_wait_block() then fails. */
+			lx_cur_thread->wait_data = (uintptr_t)&w;
 		err = lx_wait_block(&e->waiters, timeout, irq);
 	}
 	if (err == LX_OK && flags)

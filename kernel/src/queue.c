@@ -80,6 +80,18 @@ static lx_err_t lx_queue_try_recv(struct lx_queue *q, void *msg)
 	return LX_OK;
 }
 
+/* Blocks the caller on wq with msg as its wait_data. In an ISR lx_cur_thread
+ * is the interrupted thread, which may itself be blocked with its wait_data in
+ * use, and before lx_kernel_start() it is NULL; lx_wait_block() then fails
+ * without blocking, so wait_data is left alone. */
+static lx_err_t lx_queue_block(struct lx_list *wq, const void *msg, lx_tick_t timeout,
+			       lx_irq_state_t irq)
+{
+	if (!lx_port_in_isr() && lx_cur_thread)
+		lx_cur_thread->wait_data = (uintptr_t)msg;
+	return lx_wait_block(wq, timeout, irq);
+}
+
 lx_err_t lx_queue_send(struct lx_queue *q, const void *msg, lx_tick_t timeout)
 {
 	lx_irq_state_t irq = lx_port_irq_lock();
@@ -88,8 +100,7 @@ lx_err_t lx_queue_send(struct lx_queue *q, const void *msg, lx_tick_t timeout)
 		lx_port_irq_unlock(irq);
 		return LX_OK;
 	}
-	lx_cur_thread->wait_data = (uintptr_t)msg;
-	return lx_wait_block(&q->send_waiters, timeout, irq);
+	return lx_queue_block(&q->send_waiters, msg, timeout, irq);
 }
 
 lx_err_t lx_queue_recv(struct lx_queue *q, void *msg, lx_tick_t timeout)
@@ -100,8 +111,7 @@ lx_err_t lx_queue_recv(struct lx_queue *q, void *msg, lx_tick_t timeout)
 		lx_port_irq_unlock(irq);
 		return LX_OK;
 	}
-	lx_cur_thread->wait_data = (uintptr_t)msg;
-	return lx_wait_block(&q->recv_waiters, timeout, irq);
+	return lx_queue_block(&q->recv_waiters, msg, timeout, irq);
 }
 
 lx_err_t lx_isr_queue_send(struct lx_queue *q, const void *msg)

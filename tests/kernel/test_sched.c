@@ -183,14 +183,6 @@ static void yielder(void *arg)
 	}
 }
 
-static void ticker(void *arg)
-{
-	while (log_len < limit) {
-		log_c(*(const char *)arg);
-		lx_host_tick();
-	}
-}
-
 static void case_yield(void)
 {
 	log_reset();
@@ -202,6 +194,16 @@ static void case_yield(void)
 	lx_sched_unlock();
 	CHECK(strcmp(log_buf, "xyxyxy") == 0);
 }
+
+#if LXOS_KERNEL_TIMESLICE_MS > 0
+static void ticker(void *arg)
+{
+	while (log_len < limit) {
+		log_c(*(const char *)arg);
+		lx_host_tick();
+	}
+}
+#endif
 
 static void case_timeslice(void)
 {
